@@ -16,6 +16,32 @@ async function makeTempDir(t) {
   return dir;
 }
 
+async function buildWithTelegramFlag(t, flagValue) {
+  const outDir = await makeTempDir(t);
+  const prev = process.env.VITE_ENABLE_TELEGRAM;
+  if (flagValue === undefined) {
+    delete process.env.VITE_ENABLE_TELEGRAM;
+  } else {
+    process.env.VITE_ENABLE_TELEGRAM = flagValue;
+  }
+
+  try {
+    await build({
+      configFile: path.join(REPO_ROOT, 'vite.config.ts'),
+      logLevel: 'error',
+      build: { outDir },
+    });
+  } finally {
+    if (prev === undefined) {
+      delete process.env.VITE_ENABLE_TELEGRAM;
+    } else {
+      process.env.VITE_ENABLE_TELEGRAM = prev;
+    }
+  }
+
+  return outDir;
+}
+
 async function collectFiles(dir) {
   const entries = await readdir(dir, { withFileTypes: true });
   const files = [];
@@ -32,13 +58,58 @@ async function collectFiles(dir) {
   return files;
 }
 
+test('thin bundle: omits telegram chunk, SDK/provider code, and SW rules when VITE_ENABLE_TELEGRAM is unset or false', async (t) => {
+  const server = await createTestViteServer(t, { enableTelegram: false });
+  const viteConfigMod = await server.ssrLoadModule('/vite.config.ts');
+  assert.strictEqual(
+    typeof viteConfigMod.isTelegramBuildEnabled,
+    'function',
+    'vite.config.ts must export isTelegramBuildEnabled',
+  );
+  assert.strictEqual(
+    viteConfigMod.isTelegramBuildEnabled({ VITE_ENABLE_TELEGRAM: 'false' }, { VITE_ENABLE_TELEGRAM: 'true' }),
+    false,
+    'process.env.VITE_ENABLE_TELEGRAM=false must override .env VITE_ENABLE_TELEGRAM=true',
+  );
+  assert.strictEqual(
+    viteConfigMod.isTelegramBuildEnabled({}, { VITE_ENABLE_TELEGRAM: '0' }),
+    false,
+    'non-"true" values must disable Telegram build',
+  );
+  assert.strictEqual(
+    viteConfigMod.isTelegramBuildEnabled({}, { VITE_ENABLE_TELEGRAM: 'true' }),
+    true,
+    'VITE_ENABLE_TELEGRAM="true" must enable Telegram build',
+  );
+
+  for (const flagValue of [undefined, 'false']) {
+    const outDir = await buildWithTelegramFlag(t, flagValue);
+    const indexHtml = await readFile(path.join(outDir, 'index.html'), 'utf8');
+    const swCode = await readFile(path.join(outDir, 'sw.js'), 'utf8');
+    const assetsDir = path.join(outDir, 'assets');
+    const assets = await readdir(assetsDir);
+
+    assert.strictEqual(
+      assets.filter((f) => /^telegram-.*\.js$/.test(f)).length,
+      0,
+      `thin build (flag=${String(flagValue)}) must not emit telegram-*.js chunk`,
+    );
+    assert.doesNotMatch(indexHtml, /telegram|tgwebapp|@twa-dev/i, 'thin index.html must contain zero Telegram references');
+    assert.doesNotMatch(swCode, /telegram|tgwebapp|@twa-dev/i, 'thin sw.js must contain zero Telegram rules');
+
+    for (const file of assets.filter((f) => f.endsWith('.js'))) {
+      const code = await readFile(path.join(assetsDir, file), 'utf8');
+      assert.doesNotMatch(
+        code,
+        /telegram|tgwebapp|@twa-dev/i,
+        `thin asset ${file} (flag=${String(flagValue)}) must contain zero Telegram code`,
+      );
+    }
+  }
+});
+
 test('bundle: @twa-dev/sdk is isolated in async telegram chunk and excluded from entry HTML and SW precache', async (t) => {
-  const outDir = await makeTempDir(t);
-  await build({
-    configFile: path.join(REPO_ROOT, 'vite.config.ts'),
-    logLevel: 'error',
-    build: { outDir },
-  });
+  const outDir = await buildWithTelegramFlag(t, 'true');
 
   const indexHtml = await readFile(path.join(outDir, 'index.html'), 'utf8');
   assert.doesNotMatch(
@@ -159,17 +230,12 @@ function installBundleSdkGlobals(t, hash) {
 }
 
 test('bundle execution: Rolldown emitted telegram-*.js CJS wrapper unwraps to working WebApp via loadTelegramSdk', async (t) => {
-  const server = await createTestViteServer(t);
+  const server = await createTestViteServer(t, { enableTelegram: true });
   const { loadTelegramSdk, resetTelegramSdkLoaderForTests } = await server.ssrLoadModule(
     '/src/shared/lib/telegram/load-sdk.ts',
   );
 
-  const outDir = await makeTempDir(t);
-  await build({
-    configFile: path.join(REPO_ROOT, 'vite.config.ts'),
-    logLevel: 'error',
-    build: { outDir },
-  });
+  const outDir = await buildWithTelegramFlag(t, 'true');
 
   const assetsDir = path.join(outDir, 'assets');
   const assets = await readdir(assetsDir);

@@ -7,7 +7,7 @@ export type TelegramContextValue = {
   colorScheme: TelegramColorScheme | null;
 };
 
-export const TelegramContext = createContext<TelegramContextValue>({
+export const TelegramContext = /*#__PURE__*/ createContext<TelegramContextValue>({
   isTelegram: false,
   adapter: null,
   colorScheme: null,

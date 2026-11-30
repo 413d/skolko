@@ -19,14 +19,20 @@ const ThemeBridge: FC<{ children: ReactNode }> = ({ children }) => {
   );
 };
 
-export const Providers: FC<ProvidersProps> = ({
-  children,
-  detectTelegram,
-  loadAdapter,
-}) => (
-  <TelegramProvider detectTelegram={detectTelegram} loadAdapter={loadAdapter}>
-    <ThemeBridge>
-      {children}
-    </ThemeBridge>
-  </TelegramProvider>
-);
+export const Providers: FC<ProvidersProps> = (props) => {
+  if (import.meta.env.VITE_ENABLE_TELEGRAM !== 'true') {
+    return (
+      <ThemeProvider>
+        {props.children}
+      </ThemeProvider>
+    );
+  }
+
+  return (
+    <TelegramProvider detectTelegram={props.detectTelegram} loadAdapter={props.loadAdapter}>
+      <ThemeBridge>
+        {props.children}
+      </ThemeBridge>
+    </TelegramProvider>
+  );
+};

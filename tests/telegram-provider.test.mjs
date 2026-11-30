@@ -1043,3 +1043,57 @@ describe('TelegramProvider & ThemeProvider coordination', () => {
     }
   });
 });
+
+describe('thin build runtime (VITE_ENABLE_TELEGRAM=false)', () => {
+  let server;
+  let App;
+  let React;
+
+  before(async () => {
+    server = await createTestViteServer(undefined, { enableTelegram: false });
+    React = await import('react');
+    const appMod = await server.ssrLoadModule('/src/app/app.tsx');
+    App = appMod.App;
+  });
+
+  after(async () => {
+    await server?.close();
+  });
+
+  test('ignores Telegram launch params and stays in regular browser mode when disabled at build time', async () => {
+    const env = createDomEnvironment({
+      prefersDark: false,
+      storedTheme: 'dark',
+      href: 'https://skolko.app/#tgWebAppVersion=8.0&tgWebAppPlatform=weba',
+    });
+    env.win.TelegramWebviewProxy = { postEvent() {} };
+    const restore = installGlobals(env);
+    let root;
+    try {
+      let loadCalls = 0;
+      root = createRoot(env.rootEl);
+      await act(async () => {
+        root.render(
+          React.createElement(App, {
+            detectTelegram: () => true,
+            loadAdapter: async () => {
+              loadCalls += 1;
+              throw new Error('must not load Telegram adapter in thin build');
+            },
+          }),
+        );
+      });
+
+      assert.strictEqual(loadCalls, 0);
+      assert.strictEqual(findThemeToggleButtons(env.doc).length, 1);
+      assert.strictEqual(findHeaderSpacers(env.doc).length, 0);
+      assert.strictEqual(env.doc.documentElement.classList.contains('dark'), true);
+      assert.strictEqual(env.doc.documentElement.dataset.theme, 'dark');
+    } finally {
+      await act(async () => {
+        root?.unmount();
+      });
+      restore();
+    }
+  });
+});

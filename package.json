@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "vite",
     "dev:pwa": "rm -rf dev-dist && SW_DEV=true vite --force",
-    "build": "tsc -b && vite build && node scripts/prepare-seo-page.mjs",
-    "build:light": "tsc -b && vite build && node scripts/prepare-staging-guard.mjs",
+    "build": "tsc -b && VITE_ENABLE_TELEGRAM=true vite build && node scripts/prepare-seo-page.mjs",
+    "build:light": "tsc -b && VITE_ENABLE_TELEGRAM=false vite build && node scripts/prepare-staging-guard.mjs",
     "lint": "eslint .",
     "test": "node --test tests/**/*.test.mjs",
     "verify:seo": "node scripts/verify-seo-page.mjs dist",
