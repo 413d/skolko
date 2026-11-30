@@ -74,22 +74,22 @@
       }
       body { margin: 0; }
       body {
-        background: var(--theme-color-light);
-        color: var(--theme-foreground-light);
+        background: var(--background, var(--theme-color-light));
+        color: var(--foreground, var(--theme-foreground-light));
       }
       @media (prefers-color-scheme: dark) {
         body {
-          background: var(--theme-color-dark);
-          color: var(--theme-foreground-dark);
+          background: var(--background, var(--theme-color-dark));
+          color: var(--foreground, var(--theme-foreground-dark));
         }
       }
       html.dark body {
-        background: var(--theme-color-dark);
-        color: var(--theme-foreground-dark);
+        background: var(--background, var(--theme-color-dark));
+        color: var(--foreground, var(--theme-foreground-dark));
       }
       html.light body {
-        background: var(--theme-color-light);
-        color: var(--theme-foreground-light);
+        background: var(--background, var(--theme-color-light));
+        color: var(--foreground, var(--theme-foreground-light));
       }
     </style>
     <meta

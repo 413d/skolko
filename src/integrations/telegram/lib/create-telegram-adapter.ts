@@ -4,10 +4,11 @@ import type {
   TelegramThemeParams,
   TelegramWebApp,
 } from '../types/telegram';
+import { mapTelegramTheme } from './map-telegram-theme';
 
 export function createTelegramAdapter(
   webApp: TelegramWebApp,
-  mapTheme: (params: TelegramThemeParams | undefined, scheme: unknown) => TelegramTheme,
+  mapTheme: (params: TelegramThemeParams | undefined, scheme: unknown) => TelegramTheme = mapTelegramTheme,
 ): TelegramAdapter {
   return {
     isAvailable: true,

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { createTestViteServer } from './helpers/vite-loader.mjs';
 
 async function loadModule(t, modulePath) {
@@ -235,4 +236,274 @@ test('adapter: delegates ready, getTheme, and subscribeToThemeChange with offEve
     handler();
   }
   assert.strictEqual(received.length, 1);
+});
+
+function makeDocument({ initialClasses = [], hasMeta = true } = {}) {
+  const classes = new Set(initialClasses);
+  const inlineProperties = new Map();
+  const metaAttributes = hasMeta ? { content: '#000000' } : null;
+  const metaElement = metaAttributes
+    ? {
+      setAttribute(name, value) {
+        metaAttributes[name] = value;
+      },
+      getAttribute(name) {
+        return metaAttributes[name] ?? null;
+      },
+    }
+    : null;
+
+  return {
+    documentElement: {
+      style: {
+        setProperty(name, value) {
+          inlineProperties.set(name, value);
+        },
+        getPropertyValue(name) {
+          return inlineProperties.get(name) ?? '';
+        },
+        removeProperty(name) {
+          const prev = inlineProperties.get(name) ?? '';
+          inlineProperties.delete(name);
+          return prev;
+        },
+      },
+      classList: {
+        add(...tokens) {
+          for (const token of tokens) {
+            classes.add(token);
+          }
+        },
+        remove(...tokens) {
+          for (const token of tokens) {
+            classes.delete(token);
+          }
+        },
+        contains(token) {
+          return classes.has(token);
+        },
+      },
+      dataset: {},
+    },
+    querySelector(selector) {
+      if (selector === 'meta[name="theme-color"]') {
+        return metaElement;
+      }
+      return null;
+    },
+    _inlineProperties: inlineProperties,
+  };
+}
+
+test('theme mapping: maps all 9 Telegram themeParams for light and dark schemes', async (t) => {
+  const { mapTelegramTheme } = await loadModule(t, '/src/integrations/telegram/lib/map-telegram-theme.ts');
+  const darkMapped = mapTelegramTheme({
+    bg_color: '#17212b',
+    text_color: '#f5f5f5',
+    hint_color: '#708499',
+    button_color: '#5288c1',
+    button_text_color: '#ffffff',
+    secondary_bg_color: '#232e3c',
+    section_bg_color: '#1f2936',
+    section_separator_color: '#111921',
+    destructive_text_color: '#ec3942',
+  }, 'dark');
+
+  assert.deepStrictEqual(darkMapped, {
+    background: '#17212b',
+    foreground: '#f5f5f5',
+    muted: '#232e3c',
+    mutedForeground: '#708499',
+    primary: '#5288c1',
+    primaryForeground: '#ffffff',
+    secondary: '#232e3c',
+    card: '#1f2936',
+    border: '#111921',
+    destructive: '#ec3942',
+    colorScheme: 'dark',
+  });
+
+  const lightMapped = mapTelegramTheme({
+    bg_color: '#ffffff',
+    text_color: '#111827',
+    hint_color: '#6b7280',
+    button_color: '#2563eb',
+    button_text_color: '#f8fafc',
+    secondary_bg_color: '#f3f4f6',
+    section_bg_color: '#fefefe',
+    section_separator_color: '#e5e7eb',
+    destructive_text_color: '#dc2626',
+  }, 'light');
+
+  assert.deepStrictEqual(lightMapped, {
+    background: '#ffffff',
+    foreground: '#111827',
+    muted: '#f3f4f6',
+    mutedForeground: '#6b7280',
+    primary: '#2563eb',
+    primaryForeground: '#f8fafc',
+    secondary: '#f3f4f6',
+    card: '#fefefe',
+    border: '#e5e7eb',
+    destructive: '#dc2626',
+    colorScheme: 'light',
+  });
+});
+
+test('theme mapping: falls back cleanly when optional fields are missing or whitespace-only', async (t) => {
+  const { mapTelegramTheme } = await loadModule(t, '/src/integrations/telegram/lib/map-telegram-theme.ts');
+  const mapped = mapTelegramTheme({
+    bg_color: '   ',
+    secondary_bg_color: '#f0f2f5',
+    section_bg_color: '',
+    subtitle_text_color: '  #64748b  ',
+  }, 'light');
+
+  assert.strictEqual(mapped.background, '#ffffff');
+  assert.strictEqual(mapped.card, '#f0f2f5');
+  assert.strictEqual(mapped.mutedForeground, '#64748b');
+  for (const value of Object.values(mapped)) {
+    assert.ok(typeof value === 'string' && value.trim().length > 0);
+  }
+
+  const darkDefaults = mapTelegramTheme(undefined, 'dark');
+  assert.deepStrictEqual(darkDefaults, {
+    background: '#0f0f10',
+    foreground: '#fafafa',
+    muted: '#27272a',
+    mutedForeground: '#a1a1aa',
+    primary: '#3b82f6',
+    primaryForeground: '#ffffff',
+    secondary: '#27272a',
+    card: '#18181b',
+    border: '#27272a',
+    destructive: '#f87171',
+    colorScheme: 'dark',
+  });
+
+  const lightDefaults = mapTelegramTheme({}, 'unknown');
+  assert.deepStrictEqual(lightDefaults, {
+    background: '#ffffff',
+    foreground: '#09090b',
+    muted: '#f4f4f5',
+    mutedForeground: '#71717a',
+    primary: '#2563eb',
+    primaryForeground: '#ffffff',
+    secondary: '#f4f4f5',
+    card: '#ffffff',
+    border: '#e4e4e7',
+    destructive: '#ef4444',
+    colorScheme: 'light',
+  });
+});
+
+test('applyTelegramTheme: sets Skolko and shadcn CSS variables, destructive-foreground, classes, dataset, and meta theme-color', async (t) => {
+  const { applyTelegramTheme, clearTelegramTheme } = await loadModule(
+    t,
+    '/src/integrations/telegram/lib/apply-telegram-theme.ts',
+  );
+
+  // SSR guard when doc is missing
+  assert.doesNotThrow(() => {
+    applyTelegramTheme({
+      background: '#000000',
+      foreground: '#ffffff',
+      muted: '#111111',
+      mutedForeground: '#aaaaaa',
+      primary: '#222222',
+      primaryForeground: '#ffffff',
+      secondary: '#333333',
+      card: '#444444',
+      border: '#555555',
+      destructive: '#ec3942',
+      colorScheme: 'dark',
+    }, undefined);
+    clearTelegramTheme(undefined);
+  });
+
+  const doc = makeDocument({ initialClasses: ['light'] });
+  const darkTheme = {
+    background: '#17212b',
+    foreground: '#f5f5f5',
+    muted: '#232e3c',
+    mutedForeground: '#708499',
+    primary: '#5288c1',
+    primaryForeground: '#ffffff',
+    secondary: '#232e3c',
+    card: '#1f2936',
+    border: '#111921',
+    destructive: '#ec3942',
+    colorScheme: 'dark',
+  };
+
+  applyTelegramTheme(darkTheme, doc);
+
+  const style = doc.documentElement.style;
+  assert.strictEqual(style.getPropertyValue('--background'), darkTheme.background);
+  assert.strictEqual(style.getPropertyValue('--foreground'), darkTheme.foreground);
+  assert.strictEqual(style.getPropertyValue('--card'), darkTheme.card);
+  assert.strictEqual(style.getPropertyValue('--card-foreground'), darkTheme.foreground);
+  assert.strictEqual(style.getPropertyValue('--popover'), darkTheme.card);
+  assert.strictEqual(style.getPropertyValue('--popover-foreground'), darkTheme.foreground);
+  assert.strictEqual(style.getPropertyValue('--primary'), darkTheme.primary);
+  assert.strictEqual(style.getPropertyValue('--primary-foreground'), darkTheme.primaryForeground);
+  assert.strictEqual(style.getPropertyValue('--secondary'), darkTheme.secondary);
+  assert.strictEqual(style.getPropertyValue('--secondary-foreground'), darkTheme.foreground);
+  assert.strictEqual(style.getPropertyValue('--muted'), darkTheme.muted);
+  assert.strictEqual(style.getPropertyValue('--muted-foreground'), darkTheme.mutedForeground);
+  assert.strictEqual(style.getPropertyValue('--accent'), darkTheme.secondary);
+  assert.strictEqual(style.getPropertyValue('--accent-foreground'), darkTheme.foreground);
+  assert.strictEqual(style.getPropertyValue('--destructive'), darkTheme.destructive);
+  assert.strictEqual(style.getPropertyValue('--destructive-foreground'), darkTheme.destructive);
+  assert.notStrictEqual(style.getPropertyValue('--destructive-foreground'), '#ffffff');
+  assert.strictEqual(style.getPropertyValue('--border'), darkTheme.border);
+  assert.strictEqual(style.getPropertyValue('--input'), darkTheme.border);
+  assert.strictEqual(style.getPropertyValue('--ring'), darkTheme.primary);
+  assert.strictEqual(style.getPropertyValue('color-scheme'), 'dark');
+
+  assert.strictEqual(doc.documentElement.classList.contains('dark'), true);
+  assert.strictEqual(doc.documentElement.classList.contains('light'), false);
+  assert.strictEqual(doc.documentElement.dataset.theme, 'dark');
+  assert.strictEqual(doc.querySelector('meta[name="theme-color"]').getAttribute('content'), darkTheme.background);
+
+  clearTelegramTheme(doc);
+  assert.strictEqual(doc._inlineProperties.size, 0);
+  assert.strictEqual(style.getPropertyValue('--background'), '');
+  assert.strictEqual(style.getPropertyValue('--destructive-foreground'), '');
+  assert.strictEqual(style.getPropertyValue('color-scheme'), '');
+});
+
+test('barrel & adapter default: exposes public exports and defaults mapTheme to mapTelegramTheme', async (t) => {
+  const barrel = await loadModule(t, '/src/integrations/telegram/index.ts');
+  for (const name of [
+    'isTelegramMiniApp',
+    'loadTelegramSdk',
+    'createTelegramAdapter',
+    'createInitializedTelegramAdapter',
+    'mapTelegramTheme',
+    'applyTelegramTheme',
+    'clearTelegramTheme',
+  ]) {
+    assert.strictEqual(typeof barrel[name], 'function', `expected barrel export ${name}`);
+  }
+
+  const adapter = barrel.createTelegramAdapter({
+    colorScheme: 'dark',
+    themeParams: { bg_color: '#17212b', section_bg_color: '' },
+    ready() {},
+    onEvent() {},
+    offEvent() {},
+  });
+  const theme = adapter.getTheme();
+  assert.strictEqual(theme.background, '#17212b');
+  assert.strictEqual(theme.card, '#17212b');
+  assert.strictEqual(theme.colorScheme, 'dark');
+});
+
+test('index.html: body rules prefer --background and --foreground with FOUC fallbacks', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /background:\s*var\(--background,\s*var\(--theme-color-dark\)\)/);
+  assert.match(html, /background:\s*var\(--background,\s*var\(--theme-color-light\)\)/);
+  assert.match(html, /color:\s*var\(--foreground,\s*var\(--theme-foreground-dark\)\)/);
+  assert.match(html, /color:\s*var\(--foreground,\s*var\(--theme-foreground-light\)\)/);
 });
