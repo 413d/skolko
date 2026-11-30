@@ -15,7 +15,7 @@ import logo from '/skolko.svg';
 
 const AppContent = () => {
   const { theme } = useTheme();
-  const { isTelegram } = useTelegram();
+  const { isTelegram, colorScheme } = useTelegram();
 
   useMobileViewport();
 
@@ -59,7 +59,7 @@ const AppContent = () => {
           <ConvertPage />
         </ErrorBoundary>
       </main>
-      <Toaster theme={isTelegram ? 'system' : theme} />
+      <Toaster theme={isTelegram ? (colorScheme ?? 'system') : theme} />
     </div>
   );
 };

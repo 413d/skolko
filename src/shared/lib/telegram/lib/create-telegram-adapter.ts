@@ -1,3 +1,4 @@
+import { loadTelegramSdk } from '../api/load-sdk';
 import type {
   TelegramAdapter,
   TelegramTheme,
@@ -28,4 +29,9 @@ export function createTelegramAdapter(
       };
     },
   };
+}
+
+export async function createInitializedTelegramAdapter(): Promise<TelegramAdapter> {
+  const sdk = await loadTelegramSdk();
+  return createTelegramAdapter(sdk, mapTelegramTheme);
 }

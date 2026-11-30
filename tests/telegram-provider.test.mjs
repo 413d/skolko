@@ -667,6 +667,7 @@ describe('TelegramProvider & ThemeProvider coordination', () => {
   let useTelegram;
   let THEME_COLORS;
   let React;
+  let toast;
 
   before(async () => {
     server = await createTestViteServer();
@@ -674,11 +675,13 @@ describe('TelegramProvider & ThemeProvider coordination', () => {
     const appMod = await server.ssrLoadModule('/src/app/app.tsx');
     const tgProviderMod = await server.ssrLoadModule('/src/app/providers/telegram/index.ts');
     const themeModelMod = await server.ssrLoadModule('/src/features/theming/model.ts');
+    const sonnerMod = await import('sonner');
 
     App = appMod.App;
     TelegramProvider = tgProviderMod.TelegramProvider;
     useTelegram = tgProviderMod.useTelegram;
     THEME_COLORS = themeModelMod.THEME_COLORS;
+    toast = sonnerMod.toast;
   });
 
   after(async () => {
@@ -777,6 +780,13 @@ describe('TelegramProvider & ThemeProvider coordination', () => {
       assert.strictEqual(findThemeToggleButtons(env.doc).length, 0);
       assert.strictEqual(findHeaderSpacers(env.doc).length, 1);
 
+      await act(async () => {
+        toast('Copied', { duration: Infinity });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      const findToaster = () => env.doc.querySelectorAll('ol').find((el) => el.hasAttribute('data-sonner-toaster'));
+      assert.strictEqual(findToaster()?.getAttribute('data-sonner-theme'), 'light');
+
       currentTheme = makeFakeTheme({
         background: '#17212b',
         foreground: '#f5f5f5',
@@ -795,9 +805,11 @@ describe('TelegramProvider & ThemeProvider coordination', () => {
       assert.strictEqual(env.doc.documentElement.classList.contains('dark'), true);
       assert.strictEqual(env.doc.documentElement.classList.contains('light'), false);
       assert.strictEqual(env.doc.documentElement.dataset.theme, 'dark');
+      assert.strictEqual(findToaster()?.getAttribute('data-sonner-theme'), 'dark');
     } finally {
       await act(async () => {
         root?.unmount();
+        toast.dismiss();
       });
       restore();
     }
@@ -859,6 +871,7 @@ describe('TelegramProvider & ThemeProvider coordination', () => {
 
       // Part B: unmount after ready calls unsubscribe() and clearTelegramTheme()
       let unsubscribed = false;
+      let capturedCallback = null;
       const readyAdapter = {
         isAvailable: true,
         ready() {
@@ -868,6 +881,7 @@ describe('TelegramProvider & ThemeProvider coordination', () => {
           return makeFakeTheme({ background: '#223344', colorScheme: 'dark' });
         },
         subscribeToThemeChange(cb) {
+          capturedCallback = cb;
           subscribers.add(cb);
           return () => {
             unsubscribed = true;
@@ -900,6 +914,12 @@ describe('TelegramProvider & ThemeProvider coordination', () => {
 
       assert.strictEqual(unsubscribed, true);
       assert.strictEqual(subscribers.size, 0);
+      assert.strictEqual(env.doc.documentElement.style.getPropertyValue('--background'), '');
+
+      // Even if a buggy adapter fires a queued callback post-unmount, disposed guards it
+      await act(async () => {
+        capturedCallback?.(makeFakeTheme({ background: '#998877', colorScheme: 'light' }));
+      });
       assert.strictEqual(env.doc.documentElement.style.getPropertyValue('--background'), '');
     } finally {
       restore();

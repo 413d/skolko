@@ -5,6 +5,7 @@ import {
   createInitializedTelegramAdapter,
   isTelegramMiniApp,
   type TelegramAdapter,
+  type TelegramColorScheme,
 } from '@/shared/lib/telegram';
 import { TelegramContext, type TelegramContextValue } from './telegram-context';
 
@@ -21,6 +22,7 @@ export const TelegramProvider: FC<TelegramProviderProps> = ({
 }) => {
   const [isTelegram, setIsTelegram] = useState<boolean>(() => detectTelegram());
   const [adapter, setAdapter] = useState<TelegramAdapter | null>(null);
+  const [colorScheme, setColorScheme] = useState<TelegramColorScheme | null>(null);
   const loadAdapterRef = useRef(loadAdapter);
 
   useEffect(() => {
@@ -42,9 +44,15 @@ export const TelegramProvider: FC<TelegramProviderProps> = ({
           return;
         }
 
-        applyTelegramTheme(telegramAdapter.getTheme());
+        const initialTheme = telegramAdapter.getTheme();
+        applyTelegramTheme(initialTheme);
+        setColorScheme(initialTheme.colorScheme);
         unsubscribe = telegramAdapter.subscribeToThemeChange((theme) => {
+          if (disposed) {
+            return;
+          }
           applyTelegramTheme(theme);
+          setColorScheme(theme.colorScheme);
         });
         telegramAdapter.ready();
         setAdapter(telegramAdapter);
@@ -58,6 +66,7 @@ export const TelegramProvider: FC<TelegramProviderProps> = ({
         clearTelegramTheme();
         console.error('Failed to initialize Telegram Mini App integration:', error);
         setAdapter(null);
+        setColorScheme(null);
         setIsTelegram(false);
       }
     };
@@ -73,8 +82,8 @@ export const TelegramProvider: FC<TelegramProviderProps> = ({
   }, [isTelegram]);
 
   const value = useMemo<TelegramContextValue>(
-    () => ({ isTelegram, adapter }),
-    [isTelegram, adapter],
+    () => ({ isTelegram, adapter, colorScheme }),
+    [isTelegram, adapter, colorScheme],
   );
 
   return (

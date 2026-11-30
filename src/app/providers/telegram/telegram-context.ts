@@ -1,14 +1,16 @@
 import { createContext, useContext } from 'react';
-import type { TelegramAdapter } from '@/shared/lib/telegram';
+import type { TelegramAdapter, TelegramColorScheme } from '@/shared/lib/telegram';
 
 export type TelegramContextValue = {
   isTelegram: boolean;
   adapter: TelegramAdapter | null;
+  colorScheme: TelegramColorScheme | null;
 };
 
 export const TelegramContext = createContext<TelegramContextValue>({
   isTelegram: false,
   adapter: null,
+  colorScheme: null,
 });
 
 export const useTelegram = (): TelegramContextValue => useContext(TelegramContext);
