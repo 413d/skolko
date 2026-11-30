@@ -89,7 +89,7 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
-          globIgnores: ['**/pwa/**', '**/splash/**'],
+          globIgnores: ['**/pwa/**', '**/splash/**', '**/telegram-*.js'],
           navigateFallbackDenylist: [/popular-currency-pairs/],
           runtimeCaching: [
             {
@@ -109,6 +109,17 @@ export default defineConfig(({ mode }) => {
                 },
               },
             },
+            {
+              urlPattern: /\/assets\/telegram-.*\.js$/,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'telegram-sdk-cache',
+                expiration: {
+                  maxEntries: 4,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+              },
+            },
           ],
         },
         devOptions: {
@@ -119,6 +130,20 @@ export default defineConfig(({ mode }) => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src'),
+      },
+    },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'telegram',
+                test: /node_modules[\\/]@twa-dev[\\/]/,
+              },
+            ],
+          },
+        },
       },
     },
   };
