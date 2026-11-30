@@ -5,14 +5,17 @@ import { Button, ErrorBoundary, Toaster } from '@/shared/ui';
 import { ConvertPage } from '@/pages/convert';
 
 import { ThemeToggle, useTheme } from '@/features/theming';
+import type { TelegramAdapter } from '@/integrations/telegram';
 
 import { useMobileViewport } from './hooks/use-mobile-viewport';
 import { Providers } from './providers';
+import { useTelegram } from './providers/telegram';
 
 import logo from '/skolko.svg';
 
 const AppContent = () => {
   const { theme } = useTheme();
+  const { isTelegram } = useTelegram();
 
   useMobileViewport();
 
@@ -34,9 +37,13 @@ const AppContent = () => {
             {appConfig.title}
           </h1>
 
-          <ErrorBoundary fallback={' '}>
-            <ThemeToggle />
-          </ErrorBoundary>
+          {isTelegram ? (
+            <div className="size-9 shrink-0" aria-hidden="true" />
+          ) : (
+            <ErrorBoundary fallback={' '}>
+              <ThemeToggle />
+            </ErrorBoundary>
+          )}
         </div>
       </header>
       <main id="main-content" className="app-main px-2 py-4 sm:px-3">
@@ -52,13 +59,18 @@ const AppContent = () => {
           <ConvertPage />
         </ErrorBoundary>
       </main>
-      <Toaster theme={theme} />
+      <Toaster theme={isTelegram ? 'system' : theme} />
     </div>
   );
 };
 
-export const App = () => (
-  <Providers>
+type AppProps = {
+  detectTelegram?: () => boolean;
+  loadAdapter?: () => Promise<TelegramAdapter>;
+};
+
+export const App = ({ detectTelegram, loadAdapter }: AppProps) => (
+  <Providers detectTelegram={detectTelegram} loadAdapter={loadAdapter}>
     <AppContent />
   </Providers>
 );

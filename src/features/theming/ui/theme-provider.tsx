@@ -11,22 +11,23 @@ import {
 
 type Props = {
   children: ReactNode;
-}
+  disabled?: boolean;
+};
 
-export const ThemeProvider = ({ children }: Props) => {
+export const ThemeProvider = ({ children, disabled = false }: Props) => {
   const [theme, setThemeState] = useState<Theme>(
     () => resolveTheme(getStorageData(THEME_STORAGE_KEY)),
   );
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (disabled || typeof window === 'undefined') return;
 
     const root = window.document.documentElement;
     root.classList.remove(...THEMES);
     root.classList.add(theme);
     root.dataset.theme = theme;
     window.document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLORS[theme]);
-  }, [theme]);
+  }, [theme, disabled]);
 
   const state = useMemo(() => ({
     theme,
