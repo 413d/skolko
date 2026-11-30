@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { TelegramAdapter } from '@/integrations/telegram';
+import type { TelegramAdapter } from '@/shared/lib/telegram';
 
 export type TelegramContextValue = {
   isTelegram: boolean;

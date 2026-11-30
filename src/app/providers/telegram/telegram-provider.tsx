@@ -5,7 +5,7 @@ import {
   createInitializedTelegramAdapter,
   isTelegramMiniApp,
   type TelegramAdapter,
-} from '@/integrations/telegram';
+} from '@/shared/lib/telegram';
 import { TelegramContext, type TelegramContextValue } from './telegram-context';
 
 type TelegramProviderProps = {

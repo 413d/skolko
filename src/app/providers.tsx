@@ -1,6 +1,6 @@
 import type { FC, ReactNode } from 'react';
 import { ThemeProvider } from '@/features/theming';
-import type { TelegramAdapter } from '@/integrations/telegram';
+import type { TelegramAdapter } from '@/shared/lib/telegram';
 import { TelegramProvider, useTelegram } from './providers/telegram';
 
 type ProvidersProps = {

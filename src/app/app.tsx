@@ -5,7 +5,7 @@ import { Button, ErrorBoundary, Toaster } from '@/shared/ui';
 import { ConvertPage } from '@/pages/convert';
 
 import { ThemeToggle, useTheme } from '@/features/theming';
-import type { TelegramAdapter } from '@/integrations/telegram';
+import type { TelegramAdapter } from '@/shared/lib/telegram';
 
 import { useMobileViewport } from './hooks/use-mobile-viewport';
 import { Providers } from './providers';
