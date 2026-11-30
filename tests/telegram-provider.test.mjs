@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { createTestViteServer } from './helpers/vite-loader.mjs';
 
-function createDomEnvironment({ prefersDark = false, storedTheme } = {}) {
+function createDomEnvironment({ prefersDark = false, storedTheme, href = 'https://skolko.app/' } = {}) {
   const localStorageData = new Map();
   localStorageData.set('exchange-rates', JSON.stringify({
     rates: { USD: 1, EUR: 0.9, RUB: 90, GBP: 0.8 },
@@ -494,10 +494,23 @@ function createDomEnvironment({ prefersDark = false, storedTheme } = {}) {
   rootEl.setAttribute('id', 'root');
   doc.body.appendChild(rootEl);
 
+  const currentUrl = new URL(href);
   const winListeners = new Map();
   const win = {
     document: doc,
-    location: { href: 'https://skolko.app/', search: '', hash: '', pathname: '/' },
+    location: {
+      get href() { return currentUrl.href; },
+      get pathname() { return currentUrl.pathname; },
+      get search() { return currentUrl.search; },
+      get hash() { return currentUrl.hash; },
+    },
+    history: {
+      replaceState(_state, _title, nextUrl) {
+        if (typeof nextUrl === 'string') {
+          currentUrl.href = new URL(nextUrl, currentUrl.origin).href;
+        }
+      },
+    },
     localStorage: {
       getItem: (k) => (localStorageData.has(k) ? localStorageData.get(k) : null),
       setItem: (k, v) => { localStorageData.set(k, String(v)); },
@@ -960,6 +973,52 @@ describe('TelegramProvider & ThemeProvider coordination', () => {
         root?.unmount();
       });
       console.error = originalConsoleError;
+      restore();
+    }
+  });
+
+  test('URL cleanup: preserves window.location.hash when launched with ?c= shared currencies and #tgWebApp... params', async () => {
+    const env = createDomEnvironment({
+      href: 'https://skolko.app/?c=USD:100&c=EUR#tgWebAppVersion=8.0&tgWebAppPlatform=weba',
+    });
+    const restore = installGlobals(env);
+    let root;
+    try {
+      let hashAtLoad;
+      let searchAtLoad;
+      const fakeAdapter = {
+        isAvailable: true,
+        ready() {},
+        getTheme() {
+          return makeFakeTheme();
+        },
+        subscribeToThemeChange() {
+          return () => {};
+        },
+      };
+
+      root = createRoot(env.rootEl);
+      await act(async () => {
+        root.render(
+          React.createElement(App, {
+            detectTelegram: () => true,
+            loadAdapter: async () => {
+              hashAtLoad = env.win.location.hash;
+              searchAtLoad = env.win.location.search;
+              return fakeAdapter;
+            },
+          }),
+        );
+      });
+
+      assert.strictEqual(searchAtLoad, '');
+      assert.strictEqual(hashAtLoad, '#tgWebAppVersion=8.0&tgWebAppPlatform=weba');
+      assert.strictEqual(env.win.location.search, '');
+      assert.strictEqual(env.win.location.hash, '#tgWebAppVersion=8.0&tgWebAppPlatform=weba');
+    } finally {
+      await act(async () => {
+        root?.unmount();
+      });
       restore();
     }
   });

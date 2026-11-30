@@ -79,6 +79,18 @@ test('detect: returns true for native TelegramWebviewProxy, hash/search launch p
     true,
   );
   assert.strictEqual(
+    isTelegramMiniApp(makeWindow({
+      href: 'https://skolko.app/#tgWebAppVersion=8.0&tgWebAppPlatform=weba&redirect=https://example.com?a=1',
+    })),
+    true,
+  );
+  assert.strictEqual(
+    isTelegramMiniApp(makeWindow({
+      href: 'https://skolko.app/#/converter?tgWebAppVersion=8.0&tgWebAppPlatform=weba',
+    })),
+    true,
+  );
+  assert.strictEqual(
     isTelegramMiniApp(makeWindow({ href: 'https://skolko.app/?tgWebAppVersion=8.0&tgWebAppPlatform=android' })),
     true,
   );
@@ -125,6 +137,14 @@ test('detect: rejects malformed params, platform=unknown, and throwing sessionSt
     false,
   );
   assert.strictEqual(
+    isTelegramMiniApp(makeWindow({ telegramWebApp: { platform: 'unknown', initData: '   ', ready() {} } })),
+    false,
+  );
+  assert.strictEqual(
+    isTelegramMiniApp(makeWindow({ telegramWebApp: { platform: 'tdesktop', initData: 'query_id=123' } })),
+    false,
+  );
+  assert.strictEqual(
     isTelegramMiniApp(makeWindow({
       sessionStorage: { __telegram__initParams: '{not-valid-json' },
     })),
@@ -161,6 +181,129 @@ test('loader: memoizes single dynamic import and resets on rejection', async (t)
   const recovered = await loadTelegramSdk(importer);
   assert.strictEqual(recovered, fakeSdk);
   assert.strictEqual(calls, 2);
+});
+
+test('loader: unwraps CJS-interop double-default and rejects invalid exports while resetting cache', async (t) => {
+  const { loadTelegramSdk, resetTelegramSdkLoaderForTests } = await loadModule(
+    t,
+    '/src/integrations/telegram/api/load-sdk.ts',
+  );
+  resetTelegramSdkLoaderForTests();
+
+  const fakeSdk = { ready() {}, onEvent() {}, offEvent() {} };
+  const cjsInteropMod = await loadTelegramSdk(async () => ({
+    default: { __esModule: true, default: fakeSdk },
+  }));
+  assert.strictEqual(cjsInteropMod, fakeSdk);
+
+  resetTelegramSdkLoaderForTests();
+  await assert.rejects(
+    () => loadTelegramSdk(async () => ({ default: { __esModule: true } })),
+    /Failed to resolve WebApp instance/,
+  );
+
+  // Cache was reset on invalid module export, so a subsequent valid load succeeds
+  const recovered = await loadTelegramSdk(async () => ({
+    default: { __esModule: true, default: fakeSdk },
+  }));
+  assert.strictEqual(recovered, fakeSdk);
+});
+
+function installRealSdkGlobals(t, hash) {
+  const keys = ['window', 'location', 'document', 'sessionStorage', 'navigator'];
+  const previous = new Map();
+  for (const key of keys) {
+    previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+
+  const sessionMap = new Map();
+  const storage = {
+    getItem(k) {
+      return sessionMap.has(k) ? sessionMap.get(k) : null;
+    },
+    setItem(k, v) {
+      sessionMap.set(k, String(v));
+    },
+    removeItem(k) {
+      sessionMap.delete(k);
+    },
+  };
+  const docEl = {
+    style: {},
+    setAttribute() {},
+  };
+  const fakeDoc = {
+    documentElement: docEl,
+    head: { appendChild() {} },
+    body: { appendChild() {} },
+    createElement() {
+      return { style: {}, setAttribute() {} };
+    },
+    getElementById() {
+      return null;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const fakeLocation = {
+    href: `https://skolko.app/${hash}`,
+    hash,
+    reload() {},
+  };
+  const fakeWin = {
+    location: fakeLocation,
+    sessionStorage: storage,
+    document: fakeDoc,
+    innerHeight: 768,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  fakeWin.parent = fakeWin;
+
+  Object.defineProperty(globalThis, 'window', { value: fakeWin, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'location', { value: fakeLocation, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'sessionStorage', { value: storage, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { userAgent: 'Mozilla/5.0' },
+    configurable: true,
+    writable: true,
+  });
+
+  t.after(() => {
+    for (const [key, desc] of previous.entries()) {
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete globalThis[key];
+      }
+    }
+  });
+}
+
+test('createInitializedTelegramAdapter: executes end-to-end against real @twa-dev/sdk', async (t) => {
+  const { createInitializedTelegramAdapter } = await loadModule(t, '/src/integrations/telegram/index.ts');
+  const { resetTelegramSdkLoaderForTests } = await loadModule(t, '/src/integrations/telegram/api/load-sdk.ts');
+
+  installRealSdkGlobals(
+    t,
+    '#tgWebAppVersion=8.0&tgWebAppPlatform=weba&tgWebAppThemeParams=%7B%22bg_color%22%3A%22%2317212b%22%2C%22text_color%22%3A%22%23f5f5f5%22%7D',
+  );
+  resetTelegramSdkLoaderForTests();
+
+  const adapter = await createInitializedTelegramAdapter();
+  assert.strictEqual(adapter.isAvailable, true);
+  assert.strictEqual(typeof adapter.ready, 'function');
+  assert.strictEqual(typeof adapter.getTheme, 'function');
+  assert.strictEqual(typeof adapter.subscribeToThemeChange, 'function');
+
+  assert.doesNotThrow(() => adapter.ready());
+  const theme = adapter.getTheme();
+  assert.strictEqual(theme.background, '#17212b');
+  assert.strictEqual(theme.foreground, '#f5f5f5');
+
+  const unsubscribe = adapter.subscribeToThemeChange(() => {});
+  assert.doesNotThrow(() => unsubscribe());
 });
 
 test('adapter: delegates ready, getTheme, and subscribeToThemeChange with offEvent cleanup', async (t) => {

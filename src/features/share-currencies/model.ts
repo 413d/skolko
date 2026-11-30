@@ -54,7 +54,7 @@ export const clearSharedCurrenciesFromURL = () => {
 
   params.delete(CURRENCY_PARAM_KEY);
   const nextSearch = params.toString();
-  const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`;
+  const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
   window.history.replaceState({}, '', nextUrl);
 };
 

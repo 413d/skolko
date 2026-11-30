@@ -5,6 +5,7 @@ type TelegramWindow = Window & {
   TelegramWebview?: unknown;
   Telegram?: {
     WebApp?: {
+      ready?: unknown;
       platform?: unknown;
       initData?: unknown;
     };
@@ -26,9 +27,16 @@ const hasLaunchParams = (raw: string | undefined): boolean => {
     return false;
   }
 
-  const queryPart = raw.startsWith('#') && raw.includes('?')
-    ? raw.slice(raw.indexOf('?') + 1)
-    : raw.replace(/^[?#]/, '');
+  let queryPart: string;
+  if (raw.startsWith('#')) {
+    const qIdx = raw.indexOf('?');
+    const eqIdx = raw.indexOf('=');
+    queryPart = qIdx !== -1 && (eqIdx === -1 || qIdx < eqIdx)
+      ? raw.slice(qIdx + 1)
+      : raw.slice(1);
+  } else {
+    queryPart = raw.replace(/^\?/, '');
+  }
 
   if (!queryPart) {
     return false;
@@ -86,12 +94,15 @@ export function isTelegramMiniApp(
     // Ignore storage SecurityError or malformed JSON.
   }
 
-  const webApp = tgWin.Telegram?.WebApp;
-  if (webApp) {
-    const hasPlatform = isNonEmptyTelegramPlatform(webApp.platform);
-    const hasInitData = typeof webApp.initData === 'string' && webApp.initData.length > 0;
-    if (hasPlatform || hasInitData) {
-      return true;
+  const webApp: unknown = tgWin.Telegram?.WebApp;
+  if (typeof webApp === 'object' && webApp !== null) {
+    const record = webApp as Record<string, unknown>;
+    if (typeof record.ready === 'function') {
+      const hasPlatform = isNonEmptyTelegramPlatform(record.platform);
+      const hasInitData = typeof record.initData === 'string' && record.initData.trim().length > 0;
+      if (hasPlatform || hasInitData) {
+        return true;
+      }
     }
   }
 

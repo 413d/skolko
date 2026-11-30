@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
+import { createTestViteServer } from './helpers/vite-loader.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SRC_DIR = path.join(REPO_ROOT, 'src');
@@ -89,6 +90,168 @@ test('bundle: @twa-dev/sdk is isolated in async telegram chunk and excluded from
   assert.match('/skolko/assets/telegram-abc123.js', telegramAssetRoute);
 });
 
+function installBundleSdkGlobals(t, hash) {
+  const keys = ['window', 'location', 'document', 'sessionStorage', 'navigator'];
+  const previous = new Map();
+  for (const key of keys) {
+    previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+
+  const sessionMap = new Map();
+  const storage = {
+    getItem(k) {
+      return sessionMap.has(k) ? sessionMap.get(k) : null;
+    },
+    setItem(k, v) {
+      sessionMap.set(k, String(v));
+    },
+    removeItem(k) {
+      sessionMap.delete(k);
+    },
+  };
+  const fakeDoc = {
+    documentElement: { style: {}, setAttribute() {} },
+    head: { appendChild() {} },
+    body: { appendChild() {} },
+    createElement() {
+      return { style: {}, setAttribute() {} };
+    },
+    getElementById() {
+      return null;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const fakeLocation = {
+    href: `https://skolko.app/${hash}`,
+    hash,
+    reload() {},
+  };
+  const fakeWin = {
+    location: fakeLocation,
+    sessionStorage: storage,
+    document: fakeDoc,
+    innerHeight: 768,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  fakeWin.parent = fakeWin;
+
+  Object.defineProperty(globalThis, 'window', { value: fakeWin, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'location', { value: fakeLocation, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'sessionStorage', { value: storage, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { userAgent: 'Mozilla/5.0' },
+    configurable: true,
+    writable: true,
+  });
+
+  t.after(() => {
+    for (const [key, desc] of previous.entries()) {
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete globalThis[key];
+      }
+    }
+  });
+}
+
+test('bundle execution: Rolldown emitted telegram-*.js CJS wrapper unwraps to working WebApp via loadTelegramSdk', async (t) => {
+  const server = await createTestViteServer(t);
+  const { loadTelegramSdk, resetTelegramSdkLoaderForTests } = await server.ssrLoadModule(
+    '/src/integrations/telegram/api/load-sdk.ts',
+  );
+
+  const outDir = await makeTempDir(t);
+  await build({
+    configFile: path.join(REPO_ROOT, 'vite.config.ts'),
+    logLevel: 'error',
+    build: { outDir },
+  });
+
+  const assetsDir = path.join(outDir, 'assets');
+  const assets = await readdir(assetsDir);
+  const telegramChunk = assets.find((f) => /^telegram-.*\.js$/.test(f));
+  const entryChunk = assets.find((f) => /^index-.*\.js$/.test(f));
+  assert.ok(telegramChunk, 'expected telegram-*.js chunk');
+  assert.ok(entryChunk, 'expected index-*.js chunk');
+
+  const entryCode = await readFile(path.join(assetsDir, entryChunk), 'utf8');
+  assert.ok(
+    entryCode.includes('Failed to resolve WebApp instance from @twa-dev/sdk module'),
+    'entry chunk must include validated WebApp unwrapping from load-sdk.ts',
+  );
+
+  const telegramCode = await readFile(path.join(assetsDir, telegramChunk), 'utf8');
+  const runtimeCode = `
+const objCreate = Object.create;
+const defProp = Object.defineProperty;
+const getDesc = Object.getOwnPropertyDescriptor;
+const getNames = Object.getOwnPropertyNames;
+const getProto = Object.getPrototypeOf;
+const hasOwn = Object.prototype.hasOwnProperty;
+
+export const t = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
+
+const copyProps = (to, from, except, desc) => {
+  if (from && (typeof from === 'object' || typeof from === 'function')) {
+    for (const key of getNames(from)) {
+      if (!hasOwn.call(to, key) && key !== except) {
+        defProp(to, key, {
+          get: () => from[key],
+          enumerable: !(desc = getDesc(from, key)) || desc.enumerable,
+        });
+      }
+    }
+  }
+  return to;
+};
+
+export const toEsm = (mod, isNodeMode, target) => (
+  target = mod != null ? objCreate(getProto(mod)) : {},
+  copyProps(
+    isNodeMode || !mod || !mod.__esModule
+      ? defProp(target, 'default', { value: mod, enumerable: true })
+      : target,
+    mod,
+  )
+);
+`;
+  await writeFile(path.join(assetsDir, 'rolldown-runtime.mjs'), runtimeCode, 'utf8');
+  const patchedTelegramCode = telegramCode.replace(
+    /from\s*["']\.\/index-[^"']+\.js["']/,
+    'from"./rolldown-runtime.mjs"',
+  );
+  assert.notStrictEqual(patchedTelegramCode, telegramCode, 'expected telegram chunk to import index chunk');
+  const evalPath = path.join(assetsDir, 'telegram-eval.mjs');
+  await writeFile(evalPath, patchedTelegramCode, 'utf8');
+
+  installBundleSdkGlobals(
+    t,
+    '#tgWebAppVersion=8.0&tgWebAppPlatform=weba&tgWebAppThemeParams=%7B%22bg_color%22%3A%22%2317212b%22%7D',
+  );
+
+  const { toEsm } = await import(pathToFileURL(path.join(assetsDir, 'rolldown-runtime.mjs')).href);
+  const chunkNs = await import(pathToFileURL(evalPath).href);
+  const esmWrapped = toEsm(chunkNs.t(), 1);
+
+  resetTelegramSdkLoaderForTests();
+  const webApp = await loadTelegramSdk(async () => esmWrapped);
+
+  assert.strictEqual(typeof webApp.ready, 'function');
+  assert.strictEqual(typeof webApp.onEvent, 'function');
+  assert.strictEqual(typeof webApp.offEvent, 'function');
+  assert.strictEqual(webApp.themeParams?.bg_color, '#17212b');
+  assert.doesNotThrow(() => {
+    webApp.ready();
+    const handler = () => {};
+    webApp.onEvent('themeChanged', handler);
+    webApp.offEvent('themeChanged', handler);
+  });
+});
+
 test('boundaries: no static SDK imports, no --tg-theme-* vars, and no userAgent detection in src/', async () => {
   const srcFiles = await collectFiles(SRC_DIR);
   const indexHtml = await readFile(path.join(REPO_ROOT, 'index.html'), 'utf8');
@@ -126,6 +289,12 @@ test('boundaries: no static SDK imports, no --tg-theme-* vars, and no userAgent 
       assert.ok(
         !content.includes('userAgent'),
         `${relPath} must not use navigator.userAgent for Telegram detection`,
+      );
+    } else {
+      assert.doesNotMatch(
+        content,
+        /\bWebApp\./,
+        `${relPath} must not reference WebApp.* directly`,
       );
     }
   }
