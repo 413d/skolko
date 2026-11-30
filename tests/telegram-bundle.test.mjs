@@ -16,9 +16,18 @@ async function makeTempDir(t) {
   return dir;
 }
 
-async function buildWithTelegramFlag(t, flagValue) {
+async function buildWithTelegramFlag(t, flagValue, dotenvExtra = '') {
   const outDir = await makeTempDir(t);
-  const prev = process.env.VITE_ENABLE_TELEGRAM;
+  const envDir = await makeTempDir(t);
+  await writeFile(
+    path.join(envDir, '.env'),
+    `VITE_EXCHANGE_RATES_API_URL=https://example.com/api/exchange-rates\n${dotenvExtra}`,
+    'utf8',
+  );
+
+  const prevFlag = process.env.VITE_ENABLE_TELEGRAM;
+  const prevEnvDir = process.env.VITE_ENV_DIR;
+  process.env.VITE_ENV_DIR = envDir;
   if (flagValue === undefined) {
     delete process.env.VITE_ENABLE_TELEGRAM;
   } else {
@@ -32,10 +41,15 @@ async function buildWithTelegramFlag(t, flagValue) {
       build: { outDir },
     });
   } finally {
-    if (prev === undefined) {
+    if (prevFlag === undefined) {
       delete process.env.VITE_ENABLE_TELEGRAM;
     } else {
-      process.env.VITE_ENABLE_TELEGRAM = prev;
+      process.env.VITE_ENABLE_TELEGRAM = prevFlag;
+    }
+    if (prevEnvDir === undefined) {
+      delete process.env.VITE_ENV_DIR;
+    } else {
+      process.env.VITE_ENV_DIR = prevEnvDir;
     }
   }
 
@@ -82,8 +96,11 @@ test('thin bundle: omits telegram chunk, SDK/provider code, and SW rules when VI
     'VITE_ENABLE_TELEGRAM="true" must enable Telegram build',
   );
 
-  for (const flagValue of [undefined, 'false']) {
-    const outDir = await buildWithTelegramFlag(t, flagValue);
+  for (const [flagValue, dotenvExtra] of [
+    [undefined, ''],
+    ['false', 'VITE_ENABLE_TELEGRAM=true\n'],
+  ]) {
+    const outDir = await buildWithTelegramFlag(t, flagValue, dotenvExtra);
     const indexHtml = await readFile(path.join(outDir, 'index.html'), 'utf8');
     const swCode = await readFile(path.join(outDir, 'sw.js'), 'utf8');
     const assetsDir = path.join(outDir, 'assets');
@@ -106,6 +123,14 @@ test('thin bundle: omits telegram chunk, SDK/provider code, and SW rules when VI
       );
     }
   }
+
+  const dotenvEnabledOutDir = await buildWithTelegramFlag(t, undefined, 'VITE_ENABLE_TELEGRAM=true\n');
+  const dotenvEnabledAssets = await readdir(path.join(dotenvEnabledOutDir, 'assets'));
+  assert.strictEqual(
+    dotenvEnabledAssets.filter((f) => /^telegram-.*\.js$/.test(f)).length,
+    1,
+    'isolated .env with VITE_ENABLE_TELEGRAM=true must emit telegram-*.js when shell flag is unset',
+  );
 });
 
 test('bundle: @twa-dev/sdk is isolated in async telegram chunk and excluded from entry HTML and SW precache', async (t) => {

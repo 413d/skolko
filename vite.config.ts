@@ -18,7 +18,8 @@ export const isTelegramBuildEnabled = (
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), '');
+  const envDir = process.env.VITE_ENV_DIR ?? process.cwd();
+  const env = loadEnv(mode, envDir, '');
 
   const APP_NAME = env.VITE_APP_TITLE || 'Skolko';
   const BASE_PATH = normalizeBasePath(env.BASE_URL || env.REPO_NAME);
@@ -28,6 +29,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: BASE_PATH,
+    envDir,
     define: {
       'import.meta.env.VITE_ENABLE_TELEGRAM': JSON.stringify(ENABLE_TELEGRAM ? 'true' : 'false'),
     },
