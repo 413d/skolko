@@ -64,14 +64,14 @@ function makeWindow({
 }
 
 test('detect: returns false in regular browser and when window is missing', async (t) => {
-  const { isTelegramMiniApp } = await loadModule(t, '/src/shared/lib/telegram/lib/detect-telegram.ts');
+  const { isTelegramMiniApp } = await loadModule(t, '/src/shared/lib/telegram/detect-telegram.ts');
   assert.strictEqual(isTelegramMiniApp(), false);
   assert.strictEqual(isTelegramMiniApp(undefined), false);
   assert.strictEqual(isTelegramMiniApp(makeWindow({ href: 'https://skolko.app/?c=USD:1&c=EUR' })), false);
 });
 
 test('detect: returns true for native TelegramWebviewProxy, hash/search launch params, navigation entry, sessionStorage reload, and active WebApp', async (t) => {
-  const { isTelegramMiniApp } = await loadModule(t, '/src/shared/lib/telegram/lib/detect-telegram.ts');
+  const { isTelegramMiniApp } = await loadModule(t, '/src/shared/lib/telegram/detect-telegram.ts');
   assert.strictEqual(isTelegramMiniApp(makeWindow({ webviewProxy: { postEvent() {} } })), true);
   assert.strictEqual(isTelegramMiniApp(makeWindow({ telegramWebview: {} })), true);
   assert.strictEqual(
@@ -119,13 +119,17 @@ test('detect: returns true for native TelegramWebviewProxy, hash/search launch p
 });
 
 test('detect: rejects malformed params, platform=unknown, and throwing sessionStorage without using userAgent', async (t) => {
-  const { isTelegramMiniApp } = await loadModule(t, '/src/shared/lib/telegram/lib/detect-telegram.ts');
+  const { isTelegramMiniApp } = await loadModule(t, '/src/shared/lib/telegram/detect-telegram.ts');
   assert.strictEqual(
     isTelegramMiniApp(makeWindow({ href: 'https://skolko.app/#tgWebAppVersion=&tgWebAppPlatform=unknown' })),
     false,
   );
   assert.strictEqual(
     isTelegramMiniApp(makeWindow({ href: 'https://skolko.app/#tgWebAppVersion=8.0&tgWebAppPlatform=unknown' })),
+    false,
+  );
+  assert.strictEqual(
+    isTelegramMiniApp(makeWindow({ href: 'https://skolko.app/#tgWebAppVersion=8.0&tgWebAppPlatform=%20unknown%20' })),
     false,
   );
   assert.strictEqual(
@@ -138,6 +142,10 @@ test('detect: rejects malformed params, platform=unknown, and throwing sessionSt
   );
   assert.strictEqual(
     isTelegramMiniApp(makeWindow({ telegramWebApp: { platform: 'unknown', initData: '   ', ready() {} } })),
+    false,
+  );
+  assert.strictEqual(
+    isTelegramMiniApp(makeWindow({ telegramWebApp: { platform: ' unknown ', initData: '', ready() {} } })),
     false,
   );
   assert.strictEqual(
@@ -162,7 +170,7 @@ test('detect: rejects malformed params, platform=unknown, and throwing sessionSt
 test('loader: memoizes single dynamic import and resets on rejection', async (t) => {
   const { loadTelegramSdk, resetTelegramSdkLoaderForTests } = await loadModule(
     t,
-    '/src/shared/lib/telegram/api/load-sdk.ts',
+    '/src/shared/lib/telegram/load-sdk.ts',
   );
   resetTelegramSdkLoaderForTests();
   let calls = 0;
@@ -186,7 +194,7 @@ test('loader: memoizes single dynamic import and resets on rejection', async (t)
 test('loader: unwraps CJS-interop double-default and rejects invalid exports while resetting cache', async (t) => {
   const { loadTelegramSdk, resetTelegramSdkLoaderForTests } = await loadModule(
     t,
-    '/src/shared/lib/telegram/api/load-sdk.ts',
+    '/src/shared/lib/telegram/load-sdk.ts',
   );
   resetTelegramSdkLoaderForTests();
 
@@ -283,7 +291,7 @@ function installRealSdkGlobals(t, hash) {
 
 test('createInitializedTelegramAdapter: executes end-to-end against real @twa-dev/sdk', async (t) => {
   const { createInitializedTelegramAdapter } = await loadModule(t, '/src/shared/lib/telegram/index.ts');
-  const { resetTelegramSdkLoaderForTests } = await loadModule(t, '/src/shared/lib/telegram/api/load-sdk.ts');
+  const { resetTelegramSdkLoaderForTests } = await loadModule(t, '/src/shared/lib/telegram/load-sdk.ts');
 
   installRealSdkGlobals(
     t,
@@ -309,7 +317,7 @@ test('createInitializedTelegramAdapter: executes end-to-end against real @twa-de
 test('adapter: delegates ready, getTheme, and subscribeToThemeChange with offEvent cleanup', async (t) => {
   const { createTelegramAdapter } = await loadModule(
     t,
-    '/src/shared/lib/telegram/lib/create-telegram-adapter.ts',
+    '/src/shared/lib/telegram/create-telegram-adapter.ts',
   );
 
   let readyCount = 0;
@@ -439,7 +447,7 @@ function makeDocument({ initialClasses = [], hasMeta = true } = {}) {
 }
 
 test('theme mapping: maps all 9 Telegram themeParams for light and dark schemes', async (t) => {
-  const { mapTelegramTheme } = await loadModule(t, '/src/shared/lib/telegram/lib/map-telegram-theme.ts');
+  const { mapTelegramTheme } = await loadModule(t, '/src/shared/lib/telegram/map-telegram-theme.ts');
   const darkMapped = mapTelegramTheme({
     bg_color: '#17212b',
     text_color: '#f5f5f5',
@@ -494,7 +502,7 @@ test('theme mapping: maps all 9 Telegram themeParams for light and dark schemes'
 });
 
 test('theme mapping: falls back cleanly when optional fields are missing or whitespace-only', async (t) => {
-  const { mapTelegramTheme } = await loadModule(t, '/src/shared/lib/telegram/lib/map-telegram-theme.ts');
+  const { mapTelegramTheme } = await loadModule(t, '/src/shared/lib/telegram/map-telegram-theme.ts');
   const mapped = mapTelegramTheme({
     bg_color: '   ',
     secondary_bg_color: '#f0f2f5',
@@ -543,7 +551,7 @@ test('theme mapping: falls back cleanly when optional fields are missing or whit
 test('applyTelegramTheme: sets Skolko and shadcn CSS variables, destructive-foreground, classes, dataset, and meta theme-color', async (t) => {
   const { applyTelegramTheme, clearTelegramTheme } = await loadModule(
     t,
-    '/src/shared/lib/telegram/lib/apply-telegram-theme.ts',
+    '/src/shared/lib/telegram/apply-telegram-theme.ts',
   );
 
   // SSR guard when doc is missing

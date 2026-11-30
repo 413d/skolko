@@ -1,4 +1,4 @@
-import type { TelegramWebApp } from '../types/telegram';
+import type { TelegramWebApp } from './types';
 
 type TelegramSdkModule = {
   default: TelegramWebApp | { default?: TelegramWebApp };
@@ -21,19 +21,17 @@ const isTelegramWebApp = (value: unknown): value is TelegramWebApp => {
   );
 };
 
-const unwrapTelegramSdk = (mod: unknown): TelegramWebApp => {
-  if (typeof mod === 'object' && mod !== null && 'default' in mod) {
-    const first = (mod as { default?: unknown }).default;
-    if (isTelegramWebApp(first)) {
-      return first;
-    }
+const getDefaultExport = (value: unknown): unknown => (
+  typeof value === 'object' && value !== null && 'default' in value
+    ? (value as { default?: unknown }).default
+    : undefined
+);
 
-    if (typeof first === 'object' && first !== null && 'default' in first) {
-      const nested = (first as { default?: unknown }).default;
-      if (isTelegramWebApp(nested)) {
-        return nested;
-      }
-    }
+const unwrapTelegramSdk = (mod: unknown): TelegramWebApp => {
+  const first = getDefaultExport(mod);
+  const candidate = isTelegramWebApp(first) ? first : getDefaultExport(first);
+  if (isTelegramWebApp(candidate)) {
+    return candidate;
   }
 
   throw new Error('Failed to resolve WebApp instance from @twa-dev/sdk module');

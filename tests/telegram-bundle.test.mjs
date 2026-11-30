@@ -161,7 +161,7 @@ function installBundleSdkGlobals(t, hash) {
 test('bundle execution: Rolldown emitted telegram-*.js CJS wrapper unwraps to working WebApp via loadTelegramSdk', async (t) => {
   const server = await createTestViteServer(t);
   const { loadTelegramSdk, resetTelegramSdkLoaderForTests } = await server.ssrLoadModule(
-    '/src/shared/lib/telegram/api/load-sdk.ts',
+    '/src/shared/lib/telegram/load-sdk.ts',
   );
 
   const outDir = await makeTempDir(t);
@@ -270,8 +270,8 @@ test('boundaries: no static SDK imports, no --tg-theme-* vars, and no userAgent 
     if (content.includes('@twa-dev/sdk')) {
       assert.strictEqual(
         relPath,
-        'src/shared/lib/telegram/api/load-sdk.ts',
-        `@twa-dev/sdk may only be referenced in src/shared/lib/telegram/api/load-sdk.ts, found in ${relPath}`,
+        'src/shared/lib/telegram/load-sdk.ts',
+        `@twa-dev/sdk may only be referenced in src/shared/lib/telegram/load-sdk.ts, found in ${relPath}`,
       );
       assert.doesNotMatch(
         content,

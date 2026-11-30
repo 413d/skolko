@@ -2,7 +2,7 @@ import type {
   TelegramColorScheme,
   TelegramTheme,
   TelegramThemeParams,
-} from '../types/telegram';
+} from './types';
 
 type ThemeDefaults = Omit<TelegramTheme, 'colorScheme'>;
 

@@ -4,17 +4,18 @@ type TelegramWindow = Window & {
   };
   TelegramWebview?: unknown;
   Telegram?: {
-    WebApp?: {
-      ready?: unknown;
-      platform?: unknown;
-      initData?: unknown;
-    };
+    WebApp?: unknown;
   };
 };
 
-const isNonEmptyTelegramPlatform = (platform: unknown): boolean => (
-  typeof platform === 'string' && platform.trim().length > 0 && platform !== 'unknown'
-);
+const isNonEmptyTelegramPlatform = (platform: unknown): boolean => {
+  if (typeof platform !== 'string') {
+    return false;
+  }
+
+  const trimmed = platform.trim();
+  return trimmed.length > 0 && trimmed !== 'unknown';
+};
 
 const isValidVersionAndPlatform = (version: unknown, platform: unknown): boolean => (
   typeof version === 'string'
@@ -94,7 +95,7 @@ export function isTelegramMiniApp(
     // Ignore storage SecurityError or malformed JSON.
   }
 
-  const webApp: unknown = tgWin.Telegram?.WebApp;
+  const webApp = tgWin.Telegram?.WebApp;
   if (typeof webApp === 'object' && webApp !== null) {
     const record = webApp as Record<string, unknown>;
     if (typeof record.ready === 'function') {
