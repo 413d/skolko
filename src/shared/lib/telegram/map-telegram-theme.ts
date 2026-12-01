@@ -16,7 +16,8 @@ const LIGHT_DEFAULTS: ThemeDefaults = {
   secondary: '#f4f4f5',
   card: '#ffffff',
   border: '#e4e4e7',
-  destructive: '#ef4444',
+  destructive: '#dc2626',
+  destructiveForeground: '#dc2626',
 };
 
 const DARK_DEFAULTS: ThemeDefaults = {
@@ -29,7 +30,8 @@ const DARK_DEFAULTS: ThemeDefaults = {
   secondary: '#27272a',
   card: '#18181b',
   border: '#27272a',
-  destructive: '#f87171',
+  destructive: '#dc2626',
+  destructiveForeground: '#f87171',
 };
 
 const pickColor = (...candidates: Array<string | undefined>): string | undefined => {
@@ -50,6 +52,7 @@ export function mapTelegramTheme(
 ): TelegramTheme {
   const scheme: TelegramColorScheme = colorScheme === 'dark' ? 'dark' : 'light';
   const defaults = scheme === 'dark' ? DARK_DEFAULTS : LIGHT_DEFAULTS;
+  const destructiveText = pickColor(themeParams?.destructive_text_color);
 
   return {
     background: pickColor(themeParams?.bg_color) ?? defaults.background,
@@ -61,7 +64,8 @@ export function mapTelegramTheme(
     secondary: pickColor(themeParams?.secondary_bg_color, themeParams?.bg_color) ?? defaults.secondary,
     card: pickColor(themeParams?.section_bg_color, themeParams?.secondary_bg_color, themeParams?.bg_color) ?? defaults.card,
     border: pickColor(themeParams?.section_separator_color) ?? defaults.border,
-    destructive: pickColor(themeParams?.destructive_text_color) ?? defaults.destructive,
+    destructive: scheme === 'dark' ? defaults.destructive : (destructiveText ?? defaults.destructive),
+    destructiveForeground: destructiveText ?? defaults.destructiveForeground,
     colorScheme: scheme,
   };
 }

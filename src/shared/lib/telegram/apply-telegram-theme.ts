@@ -16,7 +16,7 @@ const CSS_VAR_BINDINGS: ReadonlyArray<readonly [string, keyof TelegramTheme]> = 
   ['--accent', 'secondary'],
   ['--accent-foreground', 'foreground'],
   ['--destructive', 'destructive'],
-  ['--destructive-foreground', 'destructive'],
+  ['--destructive-foreground', 'destructiveForeground'],
   ['--border', 'border'],
   ['--input', 'border'],
   ['--ring', 'primary'],

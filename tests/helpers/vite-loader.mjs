@@ -2,7 +2,8 @@ import { createServer } from 'vite';
 
 export async function createTestViteServer(t, { enableTelegram = true } = {}) {
   const flag = enableTelegram ? 'true' : 'false';
-  const prev = process.env.VITE_ENABLE_TELEGRAM;
+  const prevFlag = process.env.VITE_ENABLE_TELEGRAM;
+  const apiUrl = process.env.VITE_EXCHANGE_RATES_API_URL || 'https://example.com/api/exchange-rates';
   process.env.VITE_ENABLE_TELEGRAM = flag;
 
   let server;
@@ -10,6 +11,7 @@ export async function createTestViteServer(t, { enableTelegram = true } = {}) {
     server = await createServer({
       define: {
         'import.meta.env.VITE_ENABLE_TELEGRAM': JSON.stringify(flag),
+        'import.meta.env.VITE_EXCHANGE_RATES_API_URL': JSON.stringify(apiUrl),
       },
       server: { middlewareMode: true, hmr: false, watch: null },
       ssr: { external: true },
@@ -18,10 +20,10 @@ export async function createTestViteServer(t, { enableTelegram = true } = {}) {
       logLevel: 'error',
     });
   } finally {
-    if (prev === undefined) {
+    if (prevFlag === undefined) {
       delete process.env.VITE_ENABLE_TELEGRAM;
     } else {
-      process.env.VITE_ENABLE_TELEGRAM = prev;
+      process.env.VITE_ENABLE_TELEGRAM = prevFlag;
     }
   }
 
@@ -29,4 +31,72 @@ export async function createTestViteServer(t, { enableTelegram = true } = {}) {
     t.after(() => server.close());
   }
   return server;
+}
+
+export function installSdkGlobals(t, hash) {
+  const keys = ['window', 'location', 'document', 'sessionStorage', 'navigator'];
+  const previous = new Map();
+  for (const key of keys) {
+    previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+
+  const sessionMap = new Map();
+  const storage = {
+    getItem(k) {
+      return sessionMap.has(k) ? sessionMap.get(k) : null;
+    },
+    setItem(k, v) {
+      sessionMap.set(k, String(v));
+    },
+    removeItem(k) {
+      sessionMap.delete(k);
+    },
+  };
+  const fakeDoc = {
+    documentElement: { style: {}, setAttribute() {} },
+    head: { appendChild() {} },
+    body: { appendChild() {} },
+    createElement() {
+      return { style: {}, setAttribute() {} };
+    },
+    getElementById() {
+      return null;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const fakeLocation = {
+    href: `https://skolko.app/${hash}`,
+    hash,
+    reload() {},
+  };
+  const fakeWin = {
+    location: fakeLocation,
+    sessionStorage: storage,
+    document: fakeDoc,
+    innerHeight: 768,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  fakeWin.parent = fakeWin;
+
+  Object.defineProperty(globalThis, 'window', { value: fakeWin, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'location', { value: fakeLocation, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'sessionStorage', { value: storage, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { userAgent: 'Mozilla/5.0' },
+    configurable: true,
+    writable: true,
+  });
+
+  t.after(() => {
+    for (const [key, desc] of previous.entries()) {
+      if (desc) {
+        Object.defineProperty(globalThis, key, desc);
+      } else {
+        delete globalThis[key];
+      }
+    }
+  });
 }

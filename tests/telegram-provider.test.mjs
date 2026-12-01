@@ -1,5 +1,8 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { createTestViteServer } from './helpers/vite-loader.mjs';
@@ -654,7 +657,8 @@ function makeFakeTheme(overrides = {}) {
     secondary: '#f4f4f5',
     card: '#ffffff',
     border: '#e4e4e7',
-    destructive: '#ef4444',
+    destructive: '#dc2626',
+    destructiveForeground: '#dc2626',
     colorScheme: 'light',
     ...overrides,
   };
@@ -1094,6 +1098,39 @@ describe('thin build runtime (VITE_ENABLE_TELEGRAM=false)', () => {
         root?.unmount();
       });
       restore();
+    }
+  });
+
+  test('clean checkout without .env.local: loads /src/app/app.tsx when only tracked .env is present', async (t) => {
+    const cleanEnvDir = await mkdtemp(path.join(os.tmpdir(), 'skolko-clean-env-'));
+    t.after(() => rm(cleanEnvDir, { recursive: true, force: true }));
+    await writeFile(
+      path.join(cleanEnvDir, '.env'),
+      'VITE_APP_TITLE=Skolko\nVITE_THEME_COLOR_DARK="#0c0a09"\nVITE_THEME_COLOR_LIGHT="#ffffff"\nVITE_UMAMI_SITE_ID=\n',
+      'utf8',
+    );
+
+    const prevEnvDir = process.env.VITE_ENV_DIR;
+    const prevApiUrl = process.env.VITE_EXCHANGE_RATES_API_URL;
+    process.env.VITE_ENV_DIR = cleanEnvDir;
+    delete process.env.VITE_EXCHANGE_RATES_API_URL;
+
+    let cleanServer;
+    try {
+      cleanServer = await createTestViteServer(t, { enableTelegram: true });
+      const appMod = await cleanServer.ssrLoadModule('/src/app/app.tsx');
+      assert.strictEqual(typeof appMod.App, 'function');
+    } finally {
+      if (prevEnvDir === undefined) {
+        delete process.env.VITE_ENV_DIR;
+      } else {
+        process.env.VITE_ENV_DIR = prevEnvDir;
+      }
+      if (prevApiUrl === undefined) {
+        delete process.env.VITE_EXCHANGE_RATES_API_URL;
+      } else {
+        process.env.VITE_EXCHANGE_RATES_API_URL = prevApiUrl;
+      }
     }
   });
 });

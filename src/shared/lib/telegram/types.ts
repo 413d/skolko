@@ -24,6 +24,7 @@ export type TelegramTheme = {
   card: string;
   border: string;
   destructive: string;
+  destructiveForeground: string;
   colorScheme: TelegramColorScheme;
 };
 

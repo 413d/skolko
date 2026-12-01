@@ -5,6 +5,7 @@ type TelegramSdkModule = {
 };
 
 let sdkPromise: Promise<TelegramWebApp> | null = null;
+let cachedImporter: (() => Promise<TelegramSdkModule>) | null = null;
 
 const defaultImporter = (): Promise<TelegramSdkModule> => import('@twa-dev/sdk');
 
@@ -40,16 +41,18 @@ const unwrapTelegramSdk = (mod: unknown): TelegramWebApp => {
 export function loadTelegramSdk(
   importer: () => Promise<TelegramSdkModule> = defaultImporter,
 ): Promise<TelegramWebApp> {
+  if (importer !== cachedImporter) {
+    sdkPromise = null;
+    cachedImporter = importer;
+  }
+
   sdkPromise ??= importer()
     .then(unwrapTelegramSdk)
     .catch((error: unknown) => {
       sdkPromise = null;
+      cachedImporter = null;
       throw error;
     });
 
   return sdkPromise;
-}
-
-export function resetTelegramSdkLoaderForTests(): void {
-  sdkPromise = null;
 }

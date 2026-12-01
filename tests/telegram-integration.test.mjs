@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createTestViteServer } from './helpers/vite-loader.mjs';
+import { createTestViteServer, installSdkGlobals } from './helpers/vite-loader.mjs';
 
 async function loadModule(t, modulePath) {
   const server = await createTestViteServer(t);
@@ -167,12 +167,11 @@ test('detect: rejects malformed params, platform=unknown, and throwing sessionSt
   );
 });
 
-test('loader: memoizes single dynamic import and resets on rejection', async (t) => {
-  const { loadTelegramSdk, resetTelegramSdkLoaderForTests } = await loadModule(
-    t,
-    '/src/shared/lib/telegram/load-sdk.ts',
-  );
-  resetTelegramSdkLoaderForTests();
+test('loader: memoizes single dynamic import, invalidates on distinct importer, and resets on rejection', async (t) => {
+  const loadSdkMod = await loadModule(t, '/src/shared/lib/telegram/load-sdk.ts');
+  assert.strictEqual('resetTelegramSdkLoaderForTests' in loadSdkMod, false);
+  const { loadTelegramSdk } = loadSdkMod;
+
   let calls = 0;
   const fakeSdk = { ready() {}, onEvent() {}, offEvent() {} };
   const importer = async () => {
@@ -184,7 +183,10 @@ test('loader: memoizes single dynamic import and resets on rejection', async (t)
   assert.strictEqual(b, fakeSdk);
   assert.strictEqual(calls, 1);
 
-  resetTelegramSdkLoaderForTests();
+  const otherSdk = { ready() {}, onEvent() {}, offEvent() {} };
+  const switched = await loadTelegramSdk(async () => ({ default: otherSdk }));
+  assert.strictEqual(switched, otherSdk);
+
   await assert.rejects(() => loadTelegramSdk(async () => { throw new Error('network'); }), /network/);
   const recovered = await loadTelegramSdk(importer);
   assert.strictEqual(recovered, fakeSdk);
@@ -192,11 +194,7 @@ test('loader: memoizes single dynamic import and resets on rejection', async (t)
 });
 
 test('loader: unwraps CJS-interop double-default and rejects invalid exports while resetting cache', async (t) => {
-  const { loadTelegramSdk, resetTelegramSdkLoaderForTests } = await loadModule(
-    t,
-    '/src/shared/lib/telegram/load-sdk.ts',
-  );
-  resetTelegramSdkLoaderForTests();
+  const { loadTelegramSdk } = await loadModule(t, '/src/shared/lib/telegram/load-sdk.ts');
 
   const fakeSdk = { ready() {}, onEvent() {}, offEvent() {} };
   const cjsInteropMod = await loadTelegramSdk(async () => ({
@@ -204,7 +202,6 @@ test('loader: unwraps CJS-interop double-default and rejects invalid exports whi
   }));
   assert.strictEqual(cjsInteropMod, fakeSdk);
 
-  resetTelegramSdkLoaderForTests();
   await assert.rejects(
     () => loadTelegramSdk(async () => ({ default: { __esModule: true } })),
     /Failed to resolve WebApp instance/,
@@ -217,87 +214,13 @@ test('loader: unwraps CJS-interop double-default and rejects invalid exports whi
   assert.strictEqual(recovered, fakeSdk);
 });
 
-function installRealSdkGlobals(t, hash) {
-  const keys = ['window', 'location', 'document', 'sessionStorage', 'navigator'];
-  const previous = new Map();
-  for (const key of keys) {
-    previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-  }
-
-  const sessionMap = new Map();
-  const storage = {
-    getItem(k) {
-      return sessionMap.has(k) ? sessionMap.get(k) : null;
-    },
-    setItem(k, v) {
-      sessionMap.set(k, String(v));
-    },
-    removeItem(k) {
-      sessionMap.delete(k);
-    },
-  };
-  const docEl = {
-    style: {},
-    setAttribute() {},
-  };
-  const fakeDoc = {
-    documentElement: docEl,
-    head: { appendChild() {} },
-    body: { appendChild() {} },
-    createElement() {
-      return { style: {}, setAttribute() {} };
-    },
-    getElementById() {
-      return null;
-    },
-    addEventListener() {},
-    removeEventListener() {},
-  };
-  const fakeLocation = {
-    href: `https://skolko.app/${hash}`,
-    hash,
-    reload() {},
-  };
-  const fakeWin = {
-    location: fakeLocation,
-    sessionStorage: storage,
-    document: fakeDoc,
-    innerHeight: 768,
-    addEventListener() {},
-    removeEventListener() {},
-  };
-  fakeWin.parent = fakeWin;
-
-  Object.defineProperty(globalThis, 'window', { value: fakeWin, configurable: true, writable: true });
-  Object.defineProperty(globalThis, 'location', { value: fakeLocation, configurable: true, writable: true });
-  Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true, writable: true });
-  Object.defineProperty(globalThis, 'sessionStorage', { value: storage, configurable: true, writable: true });
-  Object.defineProperty(globalThis, 'navigator', {
-    value: { userAgent: 'Mozilla/5.0' },
-    configurable: true,
-    writable: true,
-  });
-
-  t.after(() => {
-    for (const [key, desc] of previous.entries()) {
-      if (desc) {
-        Object.defineProperty(globalThis, key, desc);
-      } else {
-        delete globalThis[key];
-      }
-    }
-  });
-}
-
 test('createInitializedTelegramAdapter: executes end-to-end against real @twa-dev/sdk', async (t) => {
   const { createInitializedTelegramAdapter } = await loadModule(t, '/src/shared/lib/telegram/index.ts');
-  const { resetTelegramSdkLoaderForTests } = await loadModule(t, '/src/shared/lib/telegram/load-sdk.ts');
 
-  installRealSdkGlobals(
+  installSdkGlobals(
     t,
     '#tgWebAppVersion=8.0&tgWebAppPlatform=weba&tgWebAppThemeParams=%7B%22bg_color%22%3A%22%2317212b%22%2C%22text_color%22%3A%22%23f5f5f5%22%7D',
   );
-  resetTelegramSdkLoaderForTests();
 
   const adapter = await createInitializedTelegramAdapter();
   assert.strictEqual(adapter.isAvailable, true);
@@ -470,7 +393,8 @@ test('theme mapping: maps all 9 Telegram themeParams for light and dark schemes'
     secondary: '#232e3c',
     card: '#1f2936',
     border: '#111921',
-    destructive: '#ec3942',
+    destructive: '#dc2626',
+    destructiveForeground: '#ec3942',
     colorScheme: 'dark',
   });
 
@@ -483,7 +407,7 @@ test('theme mapping: maps all 9 Telegram themeParams for light and dark schemes'
     secondary_bg_color: '#f3f4f6',
     section_bg_color: '#fefefe',
     section_separator_color: '#e5e7eb',
-    destructive_text_color: '#dc2626',
+    destructive_text_color: '#b91c1c',
   }, 'light');
 
   assert.deepStrictEqual(lightMapped, {
@@ -496,7 +420,8 @@ test('theme mapping: maps all 9 Telegram themeParams for light and dark schemes'
     secondary: '#f3f4f6',
     card: '#fefefe',
     border: '#e5e7eb',
-    destructive: '#dc2626',
+    destructive: '#b91c1c',
+    destructiveForeground: '#b91c1c',
     colorScheme: 'light',
   });
 });
@@ -528,7 +453,8 @@ test('theme mapping: falls back cleanly when optional fields are missing or whit
     secondary: '#27272a',
     card: '#18181b',
     border: '#27272a',
-    destructive: '#f87171',
+    destructive: '#dc2626',
+    destructiveForeground: '#f87171',
     colorScheme: 'dark',
   });
 
@@ -543,7 +469,8 @@ test('theme mapping: falls back cleanly when optional fields are missing or whit
     secondary: '#f4f4f5',
     card: '#ffffff',
     border: '#e4e4e7',
-    destructive: '#ef4444',
+    destructive: '#dc2626',
+    destructiveForeground: '#dc2626',
     colorScheme: 'light',
   });
 });
@@ -566,7 +493,8 @@ test('applyTelegramTheme: sets Skolko and shadcn CSS variables, destructive-fore
       secondary: '#333333',
       card: '#444444',
       border: '#555555',
-      destructive: '#ec3942',
+      destructive: '#dc2626',
+      destructiveForeground: '#ec3942',
       colorScheme: 'dark',
     }, undefined);
     clearTelegramTheme(undefined);
@@ -583,7 +511,8 @@ test('applyTelegramTheme: sets Skolko and shadcn CSS variables, destructive-fore
     secondary: '#232e3c',
     card: '#1f2936',
     border: '#111921',
-    destructive: '#ec3942',
+    destructive: '#dc2626',
+    destructiveForeground: '#ec3942',
     colorScheme: 'dark',
   };
 
@@ -605,8 +534,8 @@ test('applyTelegramTheme: sets Skolko and shadcn CSS variables, destructive-fore
   assert.strictEqual(style.getPropertyValue('--accent'), darkTheme.secondary);
   assert.strictEqual(style.getPropertyValue('--accent-foreground'), darkTheme.foreground);
   assert.strictEqual(style.getPropertyValue('--destructive'), darkTheme.destructive);
-  assert.strictEqual(style.getPropertyValue('--destructive-foreground'), darkTheme.destructive);
-  assert.notStrictEqual(style.getPropertyValue('--destructive-foreground'), '#ffffff');
+  assert.strictEqual(style.getPropertyValue('--destructive-foreground'), darkTheme.destructiveForeground);
+  assert.notStrictEqual(style.getPropertyValue('--destructive'), style.getPropertyValue('--destructive-foreground'));
   assert.strictEqual(style.getPropertyValue('--border'), darkTheme.border);
   assert.strictEqual(style.getPropertyValue('--input'), darkTheme.border);
   assert.strictEqual(style.getPropertyValue('--ring'), darkTheme.primary);

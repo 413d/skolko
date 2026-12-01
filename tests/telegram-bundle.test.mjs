@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
-import { createTestViteServer } from './helpers/vite-loader.mjs';
+import { createTestViteServer, installSdkGlobals } from './helpers/vite-loader.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SRC_DIR = path.join(REPO_ROOT, 'src');
@@ -21,7 +21,13 @@ async function buildWithTelegramFlag(t, flagValue, dotenvExtra = '') {
   const envDir = await makeTempDir(t);
   await writeFile(
     path.join(envDir, '.env'),
-    `VITE_EXCHANGE_RATES_API_URL=https://example.com/api/exchange-rates\n${dotenvExtra}`,
+    [
+      'VITE_APP_TITLE=Skolko',
+      'VITE_THEME_COLOR_DARK="#0c0a09"',
+      'VITE_THEME_COLOR_LIGHT="#ffffff"',
+      'VITE_EXCHANGE_RATES_API_URL=https://example.com/api/exchange-rates',
+      dotenvExtra,
+    ].join('\n'),
     'utf8',
   );
 
@@ -91,6 +97,16 @@ test('thin bundle: omits telegram chunk, SDK/provider code, and SW rules when VI
     'non-"true" values must disable Telegram build',
   );
   assert.strictEqual(
+    viteConfigMod.isTelegramBuildEnabled({ VITE_ENABLE_TELEGRAM: '' }, { VITE_ENABLE_TELEGRAM: 'true' }),
+    false,
+    'empty-string process.env.VITE_ENABLE_TELEGRAM must override .env and disable Telegram build',
+  );
+  assert.strictEqual(
+    viteConfigMod.isTelegramBuildEnabled({}, {}),
+    false,
+    'unset env must disable Telegram build',
+  );
+  assert.strictEqual(
     viteConfigMod.isTelegramBuildEnabled({}, { VITE_ENABLE_TELEGRAM: 'true' }),
     true,
     'VITE_ENABLE_TELEGRAM="true" must enable Telegram build',
@@ -111,10 +127,13 @@ test('thin bundle: omits telegram chunk, SDK/provider code, and SW rules when VI
       0,
       `thin build (flag=${String(flagValue)}) must not emit telegram-*.js chunk`,
     );
+    assert.doesNotMatch(indexHtml, /%VITE_/, 'thin index.html must not contain unreplaced %VITE_*% placeholders');
     assert.doesNotMatch(indexHtml, /telegram|tgwebapp|@twa-dev/i, 'thin index.html must contain zero Telegram references');
     assert.doesNotMatch(swCode, /telegram|tgwebapp|@twa-dev/i, 'thin sw.js must contain zero Telegram rules');
 
-    for (const file of assets.filter((f) => f.endsWith('.js'))) {
+    const jsAssets = assets.filter((f) => f.endsWith('.js'));
+    assert.ok(jsAssets.length >= 1, 'expected at least one entry .js asset in thin build');
+    for (const file of jsAssets) {
       const code = await readFile(path.join(assetsDir, file), 'utf8');
       assert.doesNotMatch(
         code,
@@ -186,77 +205,9 @@ test('bundle: @twa-dev/sdk is isolated in async telegram chunk and excluded from
   assert.match('/skolko/assets/telegram-abc123.js', telegramAssetRoute);
 });
 
-function installBundleSdkGlobals(t, hash) {
-  const keys = ['window', 'location', 'document', 'sessionStorage', 'navigator'];
-  const previous = new Map();
-  for (const key of keys) {
-    previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-  }
-
-  const sessionMap = new Map();
-  const storage = {
-    getItem(k) {
-      return sessionMap.has(k) ? sessionMap.get(k) : null;
-    },
-    setItem(k, v) {
-      sessionMap.set(k, String(v));
-    },
-    removeItem(k) {
-      sessionMap.delete(k);
-    },
-  };
-  const fakeDoc = {
-    documentElement: { style: {}, setAttribute() {} },
-    head: { appendChild() {} },
-    body: { appendChild() {} },
-    createElement() {
-      return { style: {}, setAttribute() {} };
-    },
-    getElementById() {
-      return null;
-    },
-    addEventListener() {},
-    removeEventListener() {},
-  };
-  const fakeLocation = {
-    href: `https://skolko.app/${hash}`,
-    hash,
-    reload() {},
-  };
-  const fakeWin = {
-    location: fakeLocation,
-    sessionStorage: storage,
-    document: fakeDoc,
-    innerHeight: 768,
-    addEventListener() {},
-    removeEventListener() {},
-  };
-  fakeWin.parent = fakeWin;
-
-  Object.defineProperty(globalThis, 'window', { value: fakeWin, configurable: true, writable: true });
-  Object.defineProperty(globalThis, 'location', { value: fakeLocation, configurable: true, writable: true });
-  Object.defineProperty(globalThis, 'document', { value: fakeDoc, configurable: true, writable: true });
-  Object.defineProperty(globalThis, 'sessionStorage', { value: storage, configurable: true, writable: true });
-  Object.defineProperty(globalThis, 'navigator', {
-    value: { userAgent: 'Mozilla/5.0' },
-    configurable: true,
-    writable: true,
-  });
-
-  t.after(() => {
-    for (const [key, desc] of previous.entries()) {
-      if (desc) {
-        Object.defineProperty(globalThis, key, desc);
-      } else {
-        delete globalThis[key];
-      }
-    }
-  });
-}
-
 test('bundle execution: Rolldown emitted telegram-*.js CJS wrapper unwraps to working WebApp via loadTelegramSdk', async (t) => {
   const server = await createTestViteServer(t, { enableTelegram: true });
-  const { loadTelegramSdk, resetTelegramSdkLoaderForTests } = await server.ssrLoadModule(
+  const { loadTelegramSdk } = await server.ssrLoadModule(
     '/src/shared/lib/telegram/load-sdk.ts',
   );
 
@@ -276,6 +227,12 @@ test('bundle execution: Rolldown emitted telegram-*.js CJS wrapper unwraps to wo
   );
 
   const telegramCode = await readFile(path.join(assetsDir, telegramChunk), 'utf8');
+  const importSymMatch = telegramCode.match(
+    /import\s*\{\s*([A-Za-z0-9_$]+)(?:\s+as\s+[A-Za-z0-9_$]+)?\s*\}\s*from\s*["']\.\/index-[^"']+\.js["']/,
+  );
+  assert.ok(importSymMatch, 'expected telegram chunk to import CJS helper from index chunk');
+  const runtimeHelperExport = importSymMatch[1];
+
   const runtimeCode = `
 const objCreate = Object.create;
 const defProp = Object.defineProperty;
@@ -284,7 +241,8 @@ const getNames = Object.getOwnPropertyNames;
 const getProto = Object.getPrototypeOf;
 const hasOwn = Object.prototype.hasOwnProperty;
 
-export const t = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
+const commonJsMin = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
+export { commonJsMin as ${runtimeHelperExport} };
 
 const copyProps = (to, from, except, desc) => {
   if (from && (typeof from === 'object' || typeof from === 'function')) {
@@ -319,16 +277,17 @@ export const toEsm = (mod, isNodeMode, target) => (
   const evalPath = path.join(assetsDir, 'telegram-eval.mjs');
   await writeFile(evalPath, patchedTelegramCode, 'utf8');
 
-  installBundleSdkGlobals(
+  installSdkGlobals(
     t,
     '#tgWebAppVersion=8.0&tgWebAppPlatform=weba&tgWebAppThemeParams=%7B%22bg_color%22%3A%22%2317212b%22%7D',
   );
 
   const { toEsm } = await import(pathToFileURL(path.join(assetsDir, 'rolldown-runtime.mjs')).href);
   const chunkNs = await import(pathToFileURL(evalPath).href);
-  const esmWrapped = toEsm(chunkNs.t(), 1);
+  const cjsFactory = Object.values(chunkNs).find((value) => typeof value === 'function');
+  assert.ok(cjsFactory, 'expected telegram chunk to export a CJS factory function');
+  const esmWrapped = toEsm(cjsFactory(), 1);
 
-  resetTelegramSdkLoaderForTests();
   const webApp = await loadTelegramSdk(async () => esmWrapped);
 
   assert.strictEqual(typeof webApp.ready, 'function');
