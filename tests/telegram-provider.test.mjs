@@ -558,6 +558,7 @@ function createDomEnvironment({ prefersDark = false, storedTheme, href = 'https:
     HTMLInputElement: FakeHTMLInputElement,
     HTMLTextAreaElement: FakeHTMLTextAreaElement,
     HTMLSelectElement: FakeHTMLSelectElement,
+    HTMLFormElement: FakeElement,
     HTMLIFrameElement: FakeHTMLIFrameElement,
     SVGElement: FakeSVGElement,
     ShadowRoot: FakeShadowRoot,
@@ -583,6 +584,7 @@ function installGlobals(env) {
     'HTMLInputElement',
     'HTMLTextAreaElement',
     'HTMLSelectElement',
+    'HTMLFormElement',
     'HTMLElement',
     'Element',
     'Node',
@@ -605,6 +607,7 @@ function installGlobals(env) {
   globalThis.HTMLInputElement = env.win.HTMLInputElement;
   globalThis.HTMLTextAreaElement = env.win.HTMLTextAreaElement;
   globalThis.HTMLSelectElement = env.win.HTMLSelectElement;
+  globalThis.HTMLFormElement = env.win.HTMLFormElement;
   globalThis.HTMLElement = env.win.HTMLElement;
   globalThis.Element = env.win.Element;
   globalThis.Node = env.win.Node;

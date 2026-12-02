@@ -1,4 +1,4 @@
-import { useState, type FC } from 'react';
+import { useState, type FC, type SubmitEvent } from 'react';
 import { toast } from 'sonner';
 import { CircleX, Save } from 'lucide-react';
 
@@ -19,7 +19,7 @@ export const PresetForm: FC<{
   const presetName = id && presets.find(p => p.id === id)?.name;
   const [name, setName] = useState(presetName ?? '');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
 
     const validName = clearName(name);

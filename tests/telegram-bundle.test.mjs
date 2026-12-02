@@ -285,8 +285,11 @@ export const toEsm = (mod, isNodeMode, target) => (
   const { toEsm } = await import(pathToFileURL(path.join(assetsDir, 'rolldown-runtime.mjs')).href);
   const chunkNs = await import(pathToFileURL(evalPath).href);
   const cjsFactory = Object.values(chunkNs).find((value) => typeof value === 'function');
-  assert.ok(cjsFactory, 'expected telegram chunk to export a CJS factory function');
-  const esmWrapped = toEsm(cjsFactory(), 1);
+  assert.ok(
+    cjsFactory || (chunkNs.default && typeof chunkNs.default === 'object'),
+    'expected telegram chunk to export a CJS factory function or default CJS module object',
+  );
+  const esmWrapped = toEsm(cjsFactory ? cjsFactory() : chunkNs.default, 1);
 
   const webApp = await loadTelegramSdk(async () => esmWrapped);
 
