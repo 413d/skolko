@@ -11,17 +11,28 @@ const normalizeBasePath = (basePath?: string) => {
   return normalized.endsWith('/') ? normalized : `${normalized}/`;
 };
 
+export const isTelegramBuildEnabled = (
+  processEnv: Record<string, string | undefined>,
+  loadedEnv: Record<string, string | undefined>,
+): boolean => (processEnv.VITE_ENABLE_TELEGRAM ?? loadedEnv.VITE_ENABLE_TELEGRAM) === 'true';
+
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), '');
+  const envDir = process.env.VITE_ENV_DIR ?? process.cwd();
+  const env = loadEnv(mode, envDir, '');
 
   const APP_NAME = env.VITE_APP_TITLE || 'Skolko';
   const BASE_PATH = normalizeBasePath(env.BASE_URL || env.REPO_NAME);
   const APP_THEME_COLOR = env.VITE_THEME_COLOR_DARK;
   const APP_BACKGROUND_COLOR = env.VITE_THEME_COLOR_LIGHT;
+  const ENABLE_TELEGRAM = isTelegramBuildEnabled(process.env, env);
 
   return {
     base: BASE_PATH,
+    envDir,
+    define: {
+      'import.meta.env.VITE_ENABLE_TELEGRAM': JSON.stringify(ENABLE_TELEGRAM ? 'true' : 'false'),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -89,12 +100,16 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
-          globIgnores: ['**/pwa/**', '**/splash/**'],
+          globIgnores: [
+            '**/pwa/**',
+            '**/splash/**',
+            ...(ENABLE_TELEGRAM ? ['**/telegram-*.js'] : []),
+          ],
           navigateFallbackDenylist: [/popular-currency-pairs/],
           runtimeCaching: [
             {
-            // Cache exchange rates API requests with Network First strategy
-            // Falls back to cache when offline
+              // Cache exchange rates API requests with Network First strategy
+              // Falls back to cache when offline
               urlPattern: /\/exchange-rates/,
               handler: 'NetworkFirst',
               options: {
@@ -109,6 +124,21 @@ export default defineConfig(({ mode }) => {
                 },
               },
             },
+            ...(ENABLE_TELEGRAM
+              ? [
+                {
+                  urlPattern: /\/assets\/telegram-.*\.js$/,
+                  handler: 'CacheFirst' as const,
+                  options: {
+                    cacheName: 'telegram-sdk-cache',
+                    expiration: {
+                      maxEntries: 4,
+                      maxAgeSeconds: 60 * 60 * 24 * 30,
+                    },
+                  },
+                },
+              ]
+              : []),
           ],
         },
         devOptions: {
@@ -121,5 +151,23 @@ export default defineConfig(({ mode }) => {
         '@': path.resolve(__dirname, './src'),
       },
     },
+    ...(ENABLE_TELEGRAM
+      ? {
+        build: {
+          rolldownOptions: {
+            output: {
+              codeSplitting: {
+                groups: [
+                  {
+                    name: 'telegram',
+                    test: /node_modules[\\/]@twa-dev[\\/]/,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      }
+      : {}),
   };
 });

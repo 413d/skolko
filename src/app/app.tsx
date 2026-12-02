@@ -5,14 +5,39 @@ import { Button, ErrorBoundary, Toaster } from '@/shared/ui';
 import { ConvertPage } from '@/pages/convert';
 
 import { ThemeToggle, useTheme } from '@/features/theming';
+import type { TelegramAdapter, TelegramColorScheme } from '@/shared/lib/telegram';
 
 import { useMobileViewport } from './hooks/use-mobile-viewport';
 import { Providers } from './providers';
+import { useTelegram } from './providers/telegram';
 
 import logo from '/skolko.svg';
 
+type TelegramUiState = {
+  active: boolean;
+  scheme: TelegramColorScheme | null;
+};
+
+const DISABLED_UI_STATE: TelegramUiState = {
+  active: false,
+  scheme: null,
+};
+
+const useTelegramUiEnabled = (): TelegramUiState => {
+  const { isTelegram, colorScheme } = useTelegram();
+  return { active: isTelegram, scheme: colorScheme };
+};
+
+const useTelegramUiDisabled = (): TelegramUiState => DISABLED_UI_STATE;
+
+const useTelegramUi = import.meta.env.VITE_ENABLE_TELEGRAM === 'true'
+  ? useTelegramUiEnabled
+  : useTelegramUiDisabled;
+
 const AppContent = () => {
   const { theme } = useTheme();
+  const telegramUi = useTelegramUi();
+  const isTelegramActive = import.meta.env.VITE_ENABLE_TELEGRAM === 'true' && telegramUi.active;
 
   useMobileViewport();
 
@@ -34,9 +59,13 @@ const AppContent = () => {
             {appConfig.title}
           </h1>
 
-          <ErrorBoundary fallback={' '}>
-            <ThemeToggle />
-          </ErrorBoundary>
+          {isTelegramActive ? (
+            <div className="size-9 shrink-0" aria-hidden="true" />
+          ) : (
+            <ErrorBoundary fallback={' '}>
+              <ThemeToggle />
+            </ErrorBoundary>
+          )}
         </div>
       </header>
       <main id="main-content" className="app-main px-2 py-4 sm:px-3">
@@ -52,13 +81,18 @@ const AppContent = () => {
           <ConvertPage />
         </ErrorBoundary>
       </main>
-      <Toaster theme={theme} />
+      <Toaster theme={isTelegramActive ? (telegramUi.scheme ?? 'system') : theme} />
     </div>
   );
 };
 
-export const App = () => (
-  <Providers>
+type AppProps = {
+  detectTelegram?: () => boolean;
+  loadAdapter?: () => Promise<TelegramAdapter>;
+};
+
+export const App = (props: AppProps) => (
+  <Providers {...props}>
     <AppContent />
   </Providers>
 );
