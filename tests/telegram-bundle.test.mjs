@@ -140,6 +140,11 @@ test('thin bundle: omits telegram chunk, SDK/provider code, and SW rules when VI
         /telegram|tgwebapp|@twa-dev/i,
         `thin asset ${file} (flag=${String(flagValue)}) must contain zero Telegram code`,
       );
+      assert.doesNotMatch(
+        code,
+        /CloudStorage|saveStorageValue|getStorageValues|deleteStorageValues|getStorageKeys|cloud-storage-sync/i,
+        `thin asset ${file} (flag=${String(flagValue)}) must contain zero CloudStorage sync code`,
+      );
     }
   }
 
