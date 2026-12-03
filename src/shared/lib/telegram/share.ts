@@ -66,8 +66,8 @@ export const decodeStartParam = (param: string): TelegramSharedCurrency[] => {
     seen.add(code);
 
     let amount: number | undefined;
-    if (intPart !== undefined) {
-      const amountStr = fracPart !== undefined ? `${intPart}.${fracPart}` : intPart;
+    if (pieces.length >= 2) {
+      const amountStr = pieces.length === 3 ? `${intPart}.${fracPart}` : intPart;
       if (PLAIN_DECIMAL_PATTERN.test(amountStr)) {
         const parsed = Number.parseFloat(amountStr);
         if (Number.isFinite(parsed) && parsed >= 0) {
@@ -120,5 +120,5 @@ export const buildTelegramShareDialogUrl = (shareUrl: string, text?: string): st
 export const getStartParamFromSearch = (search: string): string | undefined => {
   if (!search) return undefined;
   const value = new URLSearchParams(search).get('tgWebAppStartParam')?.trim();
-  return value || undefined;
+  return value && value.length > 0 ? value : undefined;
 };

@@ -62,7 +62,7 @@ export const parseSharedCurrenciesFromSearch = (search: string): SharedCurrency[
       const amount = amountStr ? normalizeAmount(amountStr) : undefined;
 
       return {
-        code: rawCode ?? '',
+        code: rawCode,
         amount,
       };
     });

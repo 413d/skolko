@@ -1,11 +1,24 @@
 import './app.css';
 
+import { useCallback, useMemo } from 'react';
 import { appConfig } from '@/shared/config';
 import { Button, ErrorBoundary, Toaster } from '@/shared/ui';
 import { ConvertPage } from '@/pages/convert';
 
+import {
+  createURLWithSharedCurrencies,
+  type CustomShareHandler,
+  type SharedCurrency,
+} from '@/features/share-currencies';
 import { ThemeToggle, useTheme } from '@/features/theming';
-import type { TelegramAdapter, TelegramColorScheme } from '@/shared/lib/telegram';
+import {
+  buildTelegramShareDialogUrl,
+  createTelegramShareUrl,
+  decodeStartParam,
+  getStartParamFromSearch,
+  type TelegramAdapter,
+  type TelegramColorScheme,
+} from '@/shared/lib/telegram';
 
 import { useMobileViewport } from './hooks/use-mobile-viewport';
 import { Providers } from './providers';
@@ -16,16 +29,18 @@ import logo from '/skolko.svg';
 type TelegramUiState = {
   active: boolean;
   scheme: TelegramColorScheme | null;
+  adapter: TelegramAdapter | null;
 };
 
 const DISABLED_UI_STATE: TelegramUiState = {
   active: false,
   scheme: null,
+  adapter: null,
 };
 
 const useTelegramUiEnabled = (): TelegramUiState => {
-  const { isTelegram, colorScheme } = useTelegram();
-  return { active: isTelegram, scheme: colorScheme };
+  const { isTelegram, colorScheme, adapter } = useTelegram();
+  return { active: isTelegram, scheme: colorScheme, adapter };
 };
 
 const useTelegramUiDisabled = (): TelegramUiState => DISABLED_UI_STATE;
@@ -34,10 +49,66 @@ const useTelegramUi = import.meta.env.VITE_ENABLE_TELEGRAM === 'true'
   ? useTelegramUiEnabled
   : useTelegramUiDisabled;
 
+type TelegramShareState = {
+  externalSharedCurrencies?: SharedCurrency[];
+  onCustomShare?: CustomShareHandler;
+};
+
+const DISABLED_SHARE_STATE: TelegramShareState = {};
+
+const useTelegramShareEnabled = (
+  isTelegramActive: boolean,
+  adapter: TelegramAdapter | null,
+): TelegramShareState => {
+  const rawStartParam = isTelegramActive
+    ? (adapter?.getStartParam() ?? (typeof window !== 'undefined' ? getStartParamFromSearch(window.location.search) : undefined))
+    : undefined;
+
+  const externalSharedCurrencies = useMemo(() => {
+    if (!rawStartParam) return undefined;
+    const decoded = decodeStartParam(rawStartParam);
+    return decoded.length > 0 ? decoded : undefined;
+  }, [rawStartParam]);
+
+  const onCustomShare = useCallback<CustomShareHandler>(
+    (currencies, summary) => {
+      if (!adapter || typeof adapter.openTelegramLink !== 'function') {
+        return false;
+      }
+
+      const fallbackWebUrl = createURLWithSharedCurrencies(currencies);
+      const shareUrl = createTelegramShareUrl(
+        currencies,
+        import.meta.env.VITE_TELEGRAM_APP_URL,
+        fallbackWebUrl,
+      );
+      const dialogUrl = buildTelegramShareDialogUrl(shareUrl, summary);
+      return adapter.openTelegramLink(dialogUrl);
+    },
+    [adapter],
+  );
+
+  if (!isTelegramActive) {
+    return DISABLED_SHARE_STATE;
+  }
+
+  return {
+    externalSharedCurrencies,
+    onCustomShare: adapter ? onCustomShare : undefined,
+  };
+};
+
+const useTelegramShareDisabled = (): TelegramShareState => DISABLED_SHARE_STATE;
+
+const useTelegramShare = import.meta.env.VITE_ENABLE_TELEGRAM === 'true'
+  ? useTelegramShareEnabled
+  : useTelegramShareDisabled;
+
 const AppContent = () => {
   const { theme } = useTheme();
   const telegramUi = useTelegramUi();
   const isTelegramActive = import.meta.env.VITE_ENABLE_TELEGRAM === 'true' && telegramUi.active;
+  const telegramShare = useTelegramShare(isTelegramActive, telegramUi.adapter);
 
   useMobileViewport();
 
@@ -78,7 +149,10 @@ const AppContent = () => {
           Retry
           </Button>
         ) : undefined}>
-          <ConvertPage />
+          <ConvertPage
+            externalSharedCurrencies={telegramShare.externalSharedCurrencies}
+            onCustomShare={telegramShare.onCustomShare}
+          />
         </ErrorBoundary>
       </main>
       <Toaster theme={isTelegramActive ? (telegramUi.scheme ?? 'system') : theme} />

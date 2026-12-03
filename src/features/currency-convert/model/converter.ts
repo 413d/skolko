@@ -228,7 +228,10 @@ sample({
   clock: converterUpdated,
   source: [$lines, $converterId, $tempMode] as const,
   filter: ([lines, converterId, isTempMode], payload) => (
-    payload.rates !== undefined && (isTempMode || isLinesReady(lines, payload.converterId, converterId))
+    payload.rates !== undefined && (
+      (isTempMode && recalculateLines(lines ?? [], payload.rates).length > 0) ||
+      (!isTempMode && isLinesReady(lines, payload.converterId, converterId))
+    )
   ),
   fn: ([lines = []], payload) => {
     if (typeof payload.rates !== 'object') return lines;
@@ -296,6 +299,18 @@ sample({
   source: $converterId,
   fn: (currentConverterId, payload) => ({ converterId: payload.converterId ?? currentConverterId }),
   target: converterUpdated,
+});
+
+sample({
+  clock: converterUpdated,
+  source: [$lines, $tempMode] as const,
+  filter: ([lines = [], isTempMode], payload) => (
+    isTempMode &&
+    typeof payload.rates === 'object' &&
+    recalculateLines(lines, payload.rates).length === 0
+  ),
+  fn: (_, payload) => ({ converterId: payload.converterId }),
+  target: tempLinesCleared,
 });
 
 export {

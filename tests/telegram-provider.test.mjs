@@ -211,6 +211,32 @@ function createDomEnvironment({ prefersDark = false, storedTheme, href = 'https:
       }
       return true;
     }
+
+    click() {
+      const event = {
+        type: 'click',
+        bubbles: true,
+        cancelable: true,
+        defaultPrevented: false,
+        target: this,
+        currentTarget: this,
+        _stopped: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        stopPropagation() {
+          this._stopped = true;
+        },
+      };
+      let node = this;
+      while (node && !event._stopped) {
+        event.currentTarget = node;
+        if (typeof node.dispatchEvent === 'function') {
+          node.dispatchEvent(event);
+        }
+        node = node.parentNode;
+      }
+    }
   }
 
   class FakeText extends FakeNode {
@@ -759,6 +785,12 @@ describe('TelegramProvider & ThemeProvider coordination', () => {
             subscribers.delete(cb);
           };
         },
+        getStartParam() {
+          return undefined;
+        },
+        openTelegramLink() {
+          return false;
+        },
       };
 
       root = createRoot(env.rootEl);
@@ -1022,6 +1054,12 @@ describe('TelegramProvider & ThemeProvider coordination', () => {
         subscribeToThemeChange() {
           return () => {};
         },
+        getStartParam() {
+          return undefined;
+        },
+        openTelegramLink() {
+          return false;
+        },
       };
 
       root = createRoot(env.rootEl);
@@ -1042,6 +1080,116 @@ describe('TelegramProvider & ThemeProvider coordination', () => {
       assert.strictEqual(hashAtLoad, '#tgWebAppVersion=8.0&tgWebAppPlatform=weba');
       assert.strictEqual(env.win.location.search, '');
       assert.strictEqual(env.win.location.hash, '#tgWebAppVersion=8.0&tgWebAppPlatform=weba');
+    } finally {
+      await act(async () => {
+        root?.unmount();
+      });
+      restore();
+    }
+  });
+
+  test('telegram start_param: decodes start_param into tempMode and resets cleanly', async () => {
+    const env = createDomEnvironment({ href: 'https://skolko.app/' });
+    const restore = installGlobals(env);
+    let root;
+    try {
+      const fakeAdapter = {
+        isAvailable: true,
+        ready() {},
+        getTheme() {
+          return makeFakeTheme();
+        },
+        subscribeToThemeChange() {
+          return () => {};
+        },
+        getStartParam() {
+          return 'GBP_42-EUR';
+        },
+        openTelegramLink() {
+          return true;
+        },
+      };
+
+      root = createRoot(env.rootEl);
+      await act(async () => {
+        root.render(
+          React.createElement(App, {
+            detectTelegram: () => true,
+            loadAdapter: async () => fakeAdapter,
+          }),
+        );
+      });
+
+      const resetBtn = env.doc
+        .querySelectorAll('button')
+        .find((el) => el.getAttribute('aria-label') === 'Reset shared currencies');
+      assert.ok(resetBtn, 'expected Reset shared currencies button in tempMode from start_param');
+      const inputs = env.doc.querySelectorAll('input');
+      assert.ok(
+        inputs.some((el) => el.value === '42'),
+        'expected decoded amount 42 from start_param GBP_42-EUR',
+      );
+
+      await act(async () => {
+        resetBtn.click();
+      });
+    } finally {
+      await act(async () => {
+        root?.unmount();
+      });
+      restore();
+    }
+  });
+
+  test('telegram share: clicking Share currencies calls adapter.openTelegramLink with t.me/share/url', async () => {
+    const env = createDomEnvironment({ href: 'https://skolko.app/' });
+    const restore = installGlobals(env);
+    let root;
+    try {
+      const openedUrls = [];
+      const fakeAdapter = {
+        isAvailable: true,
+        ready() {},
+        getTheme() {
+          return makeFakeTheme();
+        },
+        subscribeToThemeChange() {
+          return () => {};
+        },
+        getStartParam() {
+          return undefined;
+        },
+        openTelegramLink(url) {
+          openedUrls.push(url);
+          return true;
+        },
+      };
+
+      root = createRoot(env.rootEl);
+      await act(async () => {
+        root.render(
+          React.createElement(App, {
+            detectTelegram: () => true,
+            loadAdapter: async () => fakeAdapter,
+          }),
+        );
+      });
+
+      const shareBtn = env.doc
+        .querySelectorAll('button')
+        .find((el) => el.getAttribute('aria-label') === 'Share currencies');
+      assert.ok(shareBtn, 'expected Share currencies button');
+
+      await act(async () => {
+        shareBtn.click();
+      });
+
+      assert.strictEqual(openedUrls.length, 1);
+      const parsed = new URL(openedUrls[0]);
+      assert.strictEqual(parsed.origin, 'https://t.me');
+      assert.strictEqual(parsed.pathname, '/share/url');
+      assert.ok(parsed.searchParams.get('url'), 'expected url param on t.me/share/url');
+      assert.ok(parsed.searchParams.get('text'), 'expected text summary param on t.me/share/url');
     } finally {
       await act(async () => {
         root?.unmount();

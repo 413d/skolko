@@ -383,3 +383,59 @@ test('executeShareCurrencies: handles customShare, nativeShare, AbortError, fall
     assert.strictEqual(successCalled, false);
   }
 });
+
+test('converter tempMode: exits tempMode when all shared currencies are unknown, keeps tempMode when valid', async (t) => {
+  const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const storageMap = new Map();
+  Object.defineProperty(globalThis, 'window', {
+    value: {
+      localStorage: {
+        getItem(k) { return storageMap.has(k) ? storageMap.get(k) : null; },
+        setItem(k, v) { storageMap.set(k, v); },
+        removeItem(k) { storageMap.delete(k); },
+      },
+    },
+    configurable: true,
+    writable: true,
+  });
+  t.after(() => {
+    if (prevWindow) Object.defineProperty(globalThis, 'window', prevWindow);
+    else delete globalThis.window;
+  });
+
+  const server = await createTestViteServer(t, { enableTelegram: false });
+  const {
+    tempLinesProvided,
+    converterUpdated,
+    $tempMode,
+    $lines,
+  } = await server.ssrLoadModule('/src/features/currency-convert/model/converter.ts');
+
+  const rates = { USD: 1, EUR: 0.9 };
+
+  // All unknown -> exits tempMode and restores default lines
+  tempLinesProvided([
+    { currency: 'FAKE1', amount: 10 },
+    { currency: 'FAKE2', amount: 0 },
+  ]);
+  assert.strictEqual($tempMode.getState(), true);
+
+  converterUpdated({ rates, converterId: undefined });
+  assert.strictEqual($tempMode.getState(), false);
+  const restoredLines = $lines.getState();
+  assert.ok(Array.isArray(restoredLines) && restoredLines.length > 0);
+  assert.strictEqual(restoredLines[0].currency, 'USD');
+
+  // Valid shared currencies -> stays in tempMode with recalculated lines
+  tempLinesProvided([
+    { currency: 'USD', amount: 10 },
+    { currency: 'EUR', amount: 0 },
+  ]);
+  assert.strictEqual($tempMode.getState(), true);
+  converterUpdated({ rates, converterId: undefined });
+  assert.strictEqual($tempMode.getState(), true);
+  assert.deepStrictEqual($lines.getState(), [
+    { currency: 'USD', amount: 10 },
+    { currency: 'EUR', amount: 9 },
+  ]);
+});
