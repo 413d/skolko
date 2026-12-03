@@ -1129,10 +1129,72 @@ describe('TelegramProvider & ThemeProvider coordination', () => {
         inputs.some((el) => el.value === '42'),
         'expected decoded amount 42 from start_param GBP_42-EUR',
       );
+      assert.ok(
+        inputs.some((el) => el.value === '47.25' || el.value === '47,25'),
+        `expected converted EUR amount 47.25 from GBP_42-EUR, got: ${inputs.map((el) => el.value).join(', ')}`,
+      );
 
       await act(async () => {
         resetBtn.click();
       });
+    } finally {
+      await act(async () => {
+        root?.unmount();
+      });
+      restore();
+    }
+  });
+
+  test('telegram ?c= precedence: ?c= query currencies are not overwritten by start_param after URL cleanup re-render', async () => {
+    const env = createDomEnvironment({ href: 'https://skolko.app/?c=USD:10&c=RUB' });
+    const restore = installGlobals(env);
+    let root;
+    try {
+      const fakeAdapter = {
+        isAvailable: true,
+        ready() {},
+        getTheme() {
+          return makeFakeTheme();
+        },
+        subscribeToThemeChange() {
+          return () => {};
+        },
+        getStartParam() {
+          return 'GBP_42-EUR';
+        },
+        openTelegramLink() {
+          return true;
+        },
+      };
+
+      root = createRoot(env.rootEl);
+      await act(async () => {
+        root.render(
+          React.createElement(App, {
+            detectTelegram: () => true,
+            loadAdapter: async () => fakeAdapter,
+          }),
+        );
+      });
+
+      const inputs = env.doc.querySelectorAll('input');
+      assert.ok(
+        inputs.some((el) => el.value === '10'),
+        `expected ?c=USD:10 to win over start_param GBP_42, got: ${inputs.map((el) => el.value).join(', ')}`,
+      );
+      assert.ok(
+        !inputs.some((el) => el.value === '42'),
+        'expected start_param GBP_42 not to overwrite ?c= currencies',
+      );
+
+      const resetBtn = env.doc
+        .querySelectorAll('button')
+        .find((el) => el.getAttribute('aria-label') === 'Reset shared currencies');
+      if (resetBtn) {
+        await act(async () => {
+          resetBtn.click();
+        });
+      }
     } finally {
       await act(async () => {
         root?.unmount();

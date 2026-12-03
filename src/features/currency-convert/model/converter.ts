@@ -79,8 +79,7 @@ const getLinesFx = createEffect(
   },
 );
 
-const $lines = createStore<Line[] | undefined>(undefined, { skipVoid: false })
-  .on(getLinesFx.doneData, (_, lines) => lines);
+const $lines = createStore<Line[] | undefined>(undefined, { skipVoid: false });
 
 const $usedCurrencies = combine(
   $lines,
@@ -182,6 +181,14 @@ $lines.on(amountChangedDebounced, (lines = [], payload) => lines.map((l) => {
 
 const $tempMode = createStore(false);
 
+sample({
+  clock: getLinesFx.doneData,
+  source: $tempMode,
+  filter: (isTempMode) => !isTempMode,
+  fn: (_, lines) => lines,
+  target: $lines,
+});
+
 const $converterId = createStore<string | undefined>(undefined, { skipVoid: false })
   .reset(getLinesFx.failData);
 
@@ -203,6 +210,9 @@ const converterUpdated = createEvent<{
   rates?: Rates;
   converterId?: string;
 }>();
+
+const $latestRates = createStore<Rates | undefined>(undefined, { skipVoid: false })
+  .on(converterUpdated, (state, { rates }) => rates ?? state);
 
 const isLinesReady = (
   currentLines: Line[] | undefined,
@@ -268,6 +278,13 @@ sample({
   fn: (_, lines) => lines,
   target: $lines,
 });
+sample({
+  clock: tempLinesProvided,
+  source: [$latestRates, $converterId, $tempMode] as const,
+  filter: ([rates, , isTempMode]) => isTempMode && rates !== undefined,
+  fn: ([rates, converterId]) => ({ rates, converterId }),
+  target: converterUpdated,
+});
 
 const tempLinesApplied = createEvent<{ converterId: string }>();
 const tempLinesShouldBeSaved = createEvent<{ converterId: string }>();
@@ -296,8 +313,11 @@ $tempMode.on(tempLinesCleared, () => false);
 $lines.on(tempLinesCleared, () => undefined);
 sample({
   clock: tempLinesCleared,
-  source: $converterId,
-  fn: (currentConverterId, payload) => ({ converterId: payload.converterId ?? currentConverterId }),
+  source: [$converterId, $latestRates] as const,
+  fn: ([currentConverterId, rates], payload) => ({
+    converterId: payload.converterId ?? currentConverterId,
+    rates,
+  }),
   target: converterUpdated,
 });
 

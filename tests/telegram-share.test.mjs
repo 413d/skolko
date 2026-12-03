@@ -142,4 +142,14 @@ test('createTelegramAdapter: delegates openTelegramLink and getStartParam safely
   });
   assert.strictEqual(adapterWithoutMethods.getStartParam(), undefined);
   assert.strictEqual(adapterWithoutMethods.openTelegramLink('https://t.me/share/url?url=x'), false);
+
+  const adapterThrowing = createTelegramAdapter({
+    ready() {},
+    onEvent() {},
+    offEvent() {},
+    openTelegramLink() {
+      throw new Error('WebAppTgUrlInvalid');
+    },
+  });
+  assert.strictEqual(adapterThrowing.openTelegramLink('https://t.me/share/url?url=x'), false);
 });

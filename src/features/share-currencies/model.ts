@@ -121,10 +121,16 @@ export const executeShareCurrencies = async ({
 
   try {
     if (onCustomShare) {
-      const handled = await onCustomShare(currencies, summary);
-      if (handled) {
-        onSuccess();
-        return;
+      try {
+        const handled = await onCustomShare(currencies, summary);
+        if (handled) {
+          onSuccess();
+          return;
+        }
+      } catch (error) {
+        if (isAbortError(error)) {
+          return;
+        }
       }
     }
 

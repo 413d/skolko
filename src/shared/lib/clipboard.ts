@@ -1,8 +1,10 @@
-const hasAsyncClipboard = (): boolean => (
-  typeof navigator !== 'undefined' &&
-  'clipboard' in navigator &&
-  typeof navigator.clipboard.writeText === 'function'
-);
+const hasAsyncClipboard = (): boolean => {
+  if (typeof navigator === 'undefined' || !('clipboard' in navigator)) {
+    return false;
+  }
+  const clipboard = navigator.clipboard as Partial<Clipboard> | undefined;
+  return typeof clipboard?.writeText === 'function';
+};
 
 const hasExecCommandCopy = (): boolean => (
   // eslint-disable-next-line @typescript-eslint/no-deprecated -- legacy fallback when navigator.clipboard is unavailable
@@ -11,6 +13,8 @@ const hasExecCommandCopy = (): boolean => (
 
 const copyViaExecCommand = (text: string): boolean => {
   if (!hasExecCommandCopy()) return false;
+  const body = document.body as HTMLElement | null;
+  if (!body) return false;
 
   const textarea = document.createElement('textarea');
   textarea.value = text;
@@ -21,7 +25,7 @@ const copyViaExecCommand = (text: string): boolean => {
   textarea.style.left = '-9999px';
   textarea.style.opacity = '0';
 
-  document.body.appendChild(textarea);
+  body.appendChild(textarea);
   try {
     textarea.select();
     textarea.setSelectionRange(0, text.length);

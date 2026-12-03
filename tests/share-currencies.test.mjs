@@ -227,6 +227,29 @@ test('copyToClipboard: falls back to textarea + execCommand when clipboard API f
   assert.strictEqual(removed, true);
 });
 
+test('checkClipboardSupport: does not throw when navigator.clipboard property exists as undefined', async (t) => {
+  const server = await createTestViteServer(t, { enableTelegram: false });
+  const { checkClipboardSupport } = await server.ssrLoadModule('/src/shared/lib/clipboard.ts');
+
+  const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const prevDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { clipboard: undefined },
+    configurable: true,
+    writable: true,
+  });
+  delete globalThis.document;
+
+  t.after(() => {
+    if (prevNavigator) Object.defineProperty(globalThis, 'navigator', prevNavigator);
+    else delete globalThis.navigator;
+    if (prevDocument) Object.defineProperty(globalThis, 'document', prevDocument);
+  });
+
+  assert.strictEqual(checkClipboardSupport(), false);
+});
+
 test('copyToClipboard: rejects when both navigator.clipboard and execCommand fail', async (t) => {
   const server = await createTestViteServer(t, { enableTelegram: false });
   const { copyToClipboard } = await server.ssrLoadModule('/src/shared/lib/clipboard.ts');
@@ -382,6 +405,29 @@ test('executeShareCurrencies: handles customShare, nativeShare, AbortError, fall
     assert.ok(errorArg instanceof Error);
     assert.strictEqual(successCalled, false);
   }
+
+  // 6. onCustomShare throws -> falls back to clipboard copy instead of onError
+  {
+    let copiedUrl;
+    let copiedSummary;
+    let errorCalled = false;
+    let successCalled = false;
+    await executeShareCurrencies({
+      currencies: [{ code: 'USD', amount: 20 }, { code: 'EUR' }],
+      title: 'Skolko',
+      onCustomShare: () => {
+        throw new Error('WebAppTgUrlInvalid');
+      },
+      copy: async (url) => { copiedUrl = url; },
+      onCopied: (summary) => { copiedSummary = summary; },
+      onError: () => { errorCalled = true; },
+      onSuccess: () => { successCalled = true; },
+    });
+    assert.strictEqual(copiedUrl, 'https://skolko.app/?c=USD:20&c=EUR');
+    assert.strictEqual(copiedSummary, '20 USD → EUR');
+    assert.strictEqual(errorCalled, false);
+    assert.strictEqual(successCalled, true);
+  }
 });
 
 test('converter tempMode: exits tempMode when all shared currencies are unknown, keeps tempMode when valid', async (t) => {
@@ -438,4 +484,77 @@ test('converter tempMode: exits tempMode when all shared currencies are unknown,
     { currency: 'USD', amount: 10 },
     { currency: 'EUR', amount: 9 },
   ]);
+});
+
+test('converter tempMode: recalculates immediately and guards unknown codes when rates are already loaded, and survives cold-mount getLinesFx race', async (t) => {
+  const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const storageMap = new Map();
+  Object.defineProperty(globalThis, 'window', {
+    value: {
+      localStorage: {
+        getItem(k) { return storageMap.has(k) ? storageMap.get(k) : null; },
+        setItem(k, v) { storageMap.set(k, v); },
+        removeItem(k) { storageMap.delete(k); },
+      },
+    },
+    configurable: true,
+    writable: true,
+  });
+  t.after(() => {
+    if (prevWindow) Object.defineProperty(globalThis, 'window', prevWindow);
+    else delete globalThis.window;
+  });
+
+  const server = await createTestViteServer(t, { enableTelegram: false });
+  const {
+    tempLinesProvided,
+    tempLinesCleared,
+    converterUpdated,
+    $tempMode,
+    $lines,
+  } = await server.ssrLoadModule('/src/features/currency-convert/model/converter.ts');
+
+  // 1. Cold-mount race: CurrencyLines fires converterUpdated (starting async getLinesFx) BEFORE
+  // ConverterWithPresets fires tempLinesProvided in the same mount commit.
+  converterUpdated({ rates: undefined, converterId: undefined });
+  tempLinesProvided([
+    { currency: 'GBP', amount: 42 },
+    { currency: 'EUR', amount: 0 },
+  ]);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+
+  assert.strictEqual($tempMode.getState(), true);
+  assert.deepStrictEqual($lines.getState(), [
+    { currency: 'GBP', amount: 42 },
+    { currency: 'EUR', amount: 0 },
+  ]);
+
+  // Reset back to normal and load rates first (simulating cached rates loaded before async Telegram SDK)
+  const rates = { USD: 1, EUR: 0.9, GBP: 0.8 };
+  tempLinesCleared({ converterId: undefined });
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  converterUpdated({ rates, converterId: undefined });
+  await new Promise((resolve) => setTimeout(resolve, 15));
+
+  // 2. Async start_param arrives AFTER rates are already loaded -> must recalculate immediately!
+  tempLinesProvided([
+    { currency: 'GBP', amount: 42 },
+    { currency: 'EUR', amount: 0 },
+  ]);
+  assert.strictEqual($tempMode.getState(), true);
+  assert.deepStrictEqual($lines.getState(), [
+    { currency: 'GBP', amount: 42 },
+    { currency: 'EUR', amount: 47.25 },
+  ]);
+
+  // 3. Unknown start_param arrives AFTER rates are already loaded -> must exit tempMode immediately!
+  tempLinesCleared({ converterId: undefined });
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  tempLinesProvided([
+    { currency: 'FAKE1', amount: 10 },
+    { currency: 'FAKE2', amount: 0 },
+  ]);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.strictEqual($tempMode.getState(), false);
+  assert.ok(($lines.getState()?.length ?? 0) > 0);
 });

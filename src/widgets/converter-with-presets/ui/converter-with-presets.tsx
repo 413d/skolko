@@ -31,10 +31,12 @@ export const ConverterWithPresets: FC<ConverterWithPresetsProps> = ({
   } = useTempCurrencies();
 
   const [sharedCurrencies, clearSharedCurrencies] = useSharedCurrencies();
+  const hadUrlSharedRef = useRef(sharedCurrencies.length > 0);
   const appliedExternalRef = useRef<SharedCurrency[] | undefined>(undefined);
 
   useEffect(() => {
     if (sharedCurrencies.length > 0) {
+      hadUrlSharedRef.current = true;
       provideTempCurrencies(sharedCurrencies.map(({ code, amount }) => ({ currency: code, amount: amount ?? 0 })));
       clearSharedCurrencies();
     }
@@ -42,7 +44,7 @@ export const ConverterWithPresets: FC<ConverterWithPresetsProps> = ({
 
   useEffect(() => {
     if (
-      sharedCurrencies.length === 0 &&
+      !hadUrlSharedRef.current &&
       externalSharedCurrencies &&
       externalSharedCurrencies.length > 0 &&
       appliedExternalRef.current !== externalSharedCurrencies
@@ -52,7 +54,7 @@ export const ConverterWithPresets: FC<ConverterWithPresetsProps> = ({
         externalSharedCurrencies.map(({ code, amount }) => ({ currency: code, amount: amount ?? 0 })),
       );
     }
-  }, [sharedCurrencies.length, externalSharedCurrencies, provideTempCurrencies]);
+  }, [externalSharedCurrencies, provideTempCurrencies]);
 
   const [preset, setPreset] = usePreset();
 

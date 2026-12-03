@@ -42,8 +42,12 @@ export function createTelegramAdapter(
       if (typeof webApp.openTelegramLink !== 'function') {
         return false;
       }
-      webApp.openTelegramLink(url);
-      return true;
+      try {
+        webApp.openTelegramLink(url);
+        return true;
+      } catch {
+        return false;
+      }
     },
   };
 }
