@@ -4,46 +4,90 @@ import type { SharedCurrency } from './types';
 
 const CURRENCY_PARAM_KEY = 'c';
 
-export const createURLWithSharedCurrencies = (sharedCurrencies: SharedCurrency[]) => {
-  if (typeof window === 'undefined') {
-    throw new Error('Unsupported environment');
-  }
-
-  const params = new URLSearchParams(window.location.search);
-  params.delete(CURRENCY_PARAM_KEY);
-
-  sharedCurrencies.forEach(({ code, amount }) => {
-    const paramValue = amount ? `${code}:${String(amount)}` : code;
-    params.append(CURRENCY_PARAM_KEY, paramValue);
-  });
-
-  return `${window.location.pathname}?${params.toString()}`;
-};
-
-const normalizeAmount = (rawValue: string) => {
+const normalizeAmount = (rawValue: string): number | undefined => {
   const normalized = rawValue.replace(',', '.').trim();
   if (!normalized) return undefined;
 
   const parsed = Number.parseFloat(normalized);
-  if (Number.isNaN(parsed)) return undefined;
+  if (!Number.isFinite(parsed) || parsed < 0) return undefined;
 
   return parsed;
 };
 
-const getSharedCurrenciesFromURL = (): SharedCurrency[] => {
-  if (typeof window === 'undefined' || !window.location.search) return [];
+export const normalizeSharedCurrencies = (raw: SharedCurrency[]): SharedCurrency[] => {
+  const seen = new Set<string>();
+  const result: SharedCurrency[] = [];
 
-  return new URLSearchParams(window.location.search)
+  for (const item of raw) {
+    const code = item.code.trim().toUpperCase();
+    if (!code || seen.has(code)) continue;
+    seen.add(code);
+
+    const amount = typeof item.amount === 'number' && Number.isFinite(item.amount) && item.amount >= 0
+      ? item.amount
+      : undefined;
+
+    result.push({ code, amount });
+  }
+
+  return result;
+};
+
+export const createURLWithSharedCurrencies = (sharedCurrencies: SharedCurrency[]): string => {
+  if (typeof window === 'undefined') {
+    throw new Error('Unsupported environment');
+  }
+
+  const normalized = normalizeSharedCurrencies(sharedCurrencies);
+  const query = normalized
+    .map(({ code, amount }) => {
+      const encodedCode = encodeURIComponent(code);
+      if (amount !== undefined && amount > 0) {
+        return `${CURRENCY_PARAM_KEY}=${encodedCode}:${encodeURIComponent(String(amount))}`;
+      }
+      return `${CURRENCY_PARAM_KEY}=${encodedCode}`;
+    })
+    .join('&');
+
+  return `${window.location.origin}${window.location.pathname}${query ? `?${query}` : ''}`;
+};
+
+export const parseSharedCurrenciesFromSearch = (search: string): SharedCurrency[] => {
+  if (!search) return [];
+
+  const parsed = new URLSearchParams(search)
     .getAll(CURRENCY_PARAM_KEY)
-    .map((param) => {
-      const [code, amountStr] = param.split(':');
+    .map((param): SharedCurrency => {
+      const [rawCode, amountStr] = param.split(':');
       const amount = amountStr ? normalizeAmount(amountStr) : undefined;
 
       return {
-        code,
+        code: rawCode ?? '',
         amount,
       };
     });
+
+  return normalizeSharedCurrencies(parsed);
+};
+
+export const formatSharedCurrenciesSummary = (currencies: SharedCurrency[]): string => {
+  const normalized = normalizeSharedCurrencies(currencies);
+  if (normalized.length === 0) return '';
+
+  const [first, ...rest] = normalized;
+  if (first.amount !== undefined && first.amount > 0) {
+    if (rest.length === 0) {
+      return `${String(first.amount)} ${first.code}`;
+    }
+    return `${String(first.amount)} ${first.code} → ${rest.map((c) => c.code).join(', ')}`;
+  }
+
+  return normalized.map((c) => c.code).join(', ');
+};
+
+const getSharedCurrenciesFromURL = (): SharedCurrency[] => {
+  if (typeof window === 'undefined' || !window.location.search) return [];
+  return parseSharedCurrenciesFromSearch(window.location.search);
 };
 
 export const clearSharedCurrenciesFromURL = () => {
@@ -59,7 +103,7 @@ export const clearSharedCurrenciesFromURL = () => {
 };
 
 export const useSharedCurrencies = () => {
-  const [sharedCurrencies, setSharedCurrencies] = useState<SharedCurrency[]>(getSharedCurrenciesFromURL());
+  const [sharedCurrencies, setSharedCurrencies] = useState<SharedCurrency[]>(getSharedCurrenciesFromURL);
 
   const clearSharedCurrencies = useCallback(() => {
     clearSharedCurrenciesFromURL();
