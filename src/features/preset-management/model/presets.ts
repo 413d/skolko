@@ -93,8 +93,13 @@ sample({
 export {
   $presets,
   $activePresetId,
+  savePresetsInStorageFx,
+  saveActivePresetIdInStorageFx,
   createPresetFx,
   presetRenamed,
   presetDeleted,
   presetSelected,
+  PRESETS_STORAGE_KEY,
+  ACTIVE_PRESET_STORAGE_KEY,
+  isValidPreset,
 };

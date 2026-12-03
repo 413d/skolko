@@ -309,7 +309,14 @@ export {
   tempLinesProvided,
   tempLinesApplied,
   tempLinesCleared,
+  saveLinesInStorageFx,
   $lines,
+  $converterId,
   $usedCurrencies,
   $tempMode,
+  LINES_STORAGE_KEY,
+  getLinesStorageKey,
+  isValidLine,
+  recalculateLines,
 };
+export type { Line };
