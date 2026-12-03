@@ -60,7 +60,9 @@ const converterHydrated = createEvent<{
   lines?: Line[];
 }>();
 
-$presets.on(presetsHydrated, (_, presets) => presets);
+$presets.on(presetsHydrated, (currentPresets, nextPresets) =>
+  nextPresets.length === 0 && currentPresets.length === 0 ? currentPresets : nextPresets,
+);
 $activePresetId.on(activePresetIdHydrated, (_, id) => id);
 $converterId.on(converterHydrated, (_, { converterId }) => converterId);
 $lines.on(converterHydrated, (currentLines, { lines }) => lines ?? currentLines);
@@ -470,6 +472,9 @@ export function createCloudStorageSyncSession(options?: {
         const isTempMode = $tempMode.getState();
         if (!isTempMode && isValidCloudStorageKey(activeConverterKey)) {
           lastSyncedValues.set(activeConverterKey, JSON.stringify(hydratedLines));
+        }
+        if (cloudPresets === undefined && $presets.getState().length > 0) {
+          lastSyncedValues.set(PRESETS_STORAGE_KEY, '[]');
         }
 
         cloudStorage = storage;

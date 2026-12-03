@@ -603,4 +603,74 @@ describe('Telegram CloudStorage sync session', () => {
       }
     }
   });
+
+  test('8. CloudStorage with converter-lines only (no presets key) does not echo-write presets: []', async (t) => {
+    // Part A: empty localStorage + cloud converter-lines only
+    {
+      const storageEnv = installTestStorage();
+      try {
+        const server = await createTestViteServer(t);
+        const { createCloudStorageSyncSession, presets, converter } =
+          await loadSyncTestModules(server);
+
+        const cloudLines = [{ currency: 'EUR', amount: 42 }];
+        const { store: cloudStore, calls, adapter } = createFakeCloudStorage({
+          'converter-lines': JSON.stringify(cloudLines),
+        });
+
+        const session = createCloudStorageSyncSession();
+        try {
+          await session.attachAdapter(adapter);
+
+          assert.deepStrictEqual(presets.$presets.getState(), []);
+          assert.deepStrictEqual(converter.$lines.getState(), cloudLines);
+          assert.strictEqual(storageEnv.map.has('presets'), false);
+
+          await delay(1150);
+          assert.strictEqual(calls.setItem.length, 0);
+          assert.strictEqual(storageEnv.map.has('presets'), false);
+          assert.strictEqual(cloudStore.has('presets'), false);
+        } finally {
+          session.dispose();
+        }
+      } finally {
+        storageEnv.restore();
+      }
+    }
+
+    // Part B: stale local presets cleared when cloud has converter-lines only
+    {
+      const storageEnv = installTestStorage({
+        initialLocal: {
+          presets: JSON.stringify([{ id: 'stale', name: 'Stale' }]),
+        },
+      });
+      try {
+        const server = await createTestViteServer(t);
+        const { createCloudStorageSyncSession, presets, converter } =
+          await loadSyncTestModules(server);
+
+        const cloudLines = [{ currency: 'USD', amount: 88 }];
+        const { store: cloudStore, calls, adapter } = createFakeCloudStorage({
+          'converter-lines': JSON.stringify(cloudLines),
+        });
+
+        const session = createCloudStorageSyncSession();
+        try {
+          await session.attachAdapter(adapter);
+
+          assert.deepStrictEqual(presets.$presets.getState(), []);
+          assert.deepStrictEqual(converter.$lines.getState(), cloudLines);
+
+          await delay(1150);
+          assert.strictEqual(calls.setItem.length, 0);
+          assert.strictEqual(cloudStore.has('presets'), false);
+        } finally {
+          session.dispose();
+        }
+      } finally {
+        storageEnv.restore();
+      }
+    }
+  });
 });
