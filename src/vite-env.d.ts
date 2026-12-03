@@ -10,6 +10,7 @@ interface ImportMetaEnv {
   readonly VITE_EXCHANGE_RATES_CACHE_TTL?: string
   readonly VITE_UMAMI_SITE_ID?: string
   readonly VITE_ENABLE_TELEGRAM?: string
+  readonly VITE_TELEGRAM_APP_URL?: string
 }
 
 interface ImportMeta {

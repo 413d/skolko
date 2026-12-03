@@ -1,5 +1,6 @@
 import { loadTelegramSdk } from './load-sdk';
 import { mapTelegramTheme } from './map-telegram-theme';
+import { getStartParamFromSearch } from './share';
 import type {
   TelegramAdapter,
   TelegramTheme,
@@ -27,6 +28,22 @@ export function createTelegramAdapter(
       return () => {
         webApp.offEvent('themeChanged', handler);
       };
+    },
+    getStartParam() {
+      const initParam = webApp.initDataUnsafe?.start_param?.trim();
+      if (initParam) {
+        return initParam;
+      }
+      return typeof window !== 'undefined'
+        ? getStartParamFromSearch(window.location.search)
+        : undefined;
+    },
+    openTelegramLink(url) {
+      if (typeof webApp.openTelegramLink !== 'function') {
+        return false;
+      }
+      webApp.openTelegramLink(url);
+      return true;
     },
   };
 }
