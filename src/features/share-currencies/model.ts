@@ -85,6 +85,75 @@ export const formatSharedCurrenciesSummary = (currencies: SharedCurrency[]): str
   return normalized.map((c) => c.code).join(', ');
 };
 
+export type CustomShareHandler = (
+  currencies: SharedCurrency[],
+  summary: string,
+) => boolean | Promise<boolean>;
+
+type NativeShareFn = (data: { title: string; text?: string; url: string }) => Promise<void>;
+
+type ExecuteShareCurrenciesOptions = {
+  currencies: SharedCurrency[];
+  title: string;
+  onCustomShare?: CustomShareHandler;
+  nativeShare?: NativeShareFn;
+  copy: (text: string) => Promise<void>;
+  onCopied: (summary: string) => void;
+  onError: (error: unknown) => void;
+  onSuccess: () => void;
+};
+
+const isAbortError = (error: unknown): boolean => (
+  error instanceof Error && error.name === 'AbortError'
+);
+
+export const executeShareCurrencies = async ({
+  currencies,
+  title,
+  onCustomShare,
+  nativeShare,
+  copy,
+  onCopied,
+  onError,
+  onSuccess,
+}: ExecuteShareCurrenciesOptions): Promise<void> => {
+  const summary = formatSharedCurrenciesSummary(currencies);
+
+  try {
+    if (onCustomShare) {
+      const handled = await onCustomShare(currencies, summary);
+      if (handled) {
+        onSuccess();
+        return;
+      }
+    }
+
+    const url = createURLWithSharedCurrencies(currencies);
+
+    if (nativeShare) {
+      try {
+        await nativeShare({
+          title,
+          text: summary || undefined,
+          url,
+        });
+        onSuccess();
+        return;
+      } catch (error) {
+        if (isAbortError(error)) {
+          return;
+        }
+      }
+    }
+
+    await copy(url);
+    onCopied(summary);
+    onSuccess();
+  } catch (error) {
+    onError(error);
+  }
+};
+
 const getSharedCurrenciesFromURL = (): SharedCurrency[] => {
   if (typeof window === 'undefined' || !window.location.search) return [];
   return parseSharedCurrenciesFromSearch(window.location.search);

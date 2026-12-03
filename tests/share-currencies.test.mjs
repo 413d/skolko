@@ -132,3 +132,254 @@ test('formatSharedCurrenciesSummary: formats currency amounts and fallback lists
   );
   assert.strictEqual(formatSharedCurrenciesSummary([]), '');
 });
+
+test('copyToClipboard: uses navigator.clipboard.writeText when available', async (t) => {
+  const server = await createTestViteServer(t, { enableTelegram: false });
+  const { copyToClipboard } = await server.ssrLoadModule('/src/shared/lib/clipboard.ts');
+
+  const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const copied = [];
+  Object.defineProperty(globalThis, 'navigator', {
+    value: {
+      clipboard: {
+        async writeText(text) {
+          copied.push(text);
+        },
+      },
+    },
+    configurable: true,
+    writable: true,
+  });
+  t.after(() => {
+    if (prevNavigator) Object.defineProperty(globalThis, 'navigator', prevNavigator);
+    else delete globalThis.navigator;
+  });
+
+  await copyToClipboard('https://skolko.app/?c=USD:10');
+  assert.deepStrictEqual(copied, ['https://skolko.app/?c=USD:10']);
+});
+
+test('copyToClipboard: falls back to textarea + execCommand when clipboard API fails or is missing', async (t) => {
+  const server = await createTestViteServer(t, { enableTelegram: false });
+  const { copyToClipboard, checkClipboardSupport } = await server.ssrLoadModule('/src/shared/lib/clipboard.ts');
+
+  const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const prevDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+
+  let removed = false;
+  let selected = false;
+  let execCommandCalled = false;
+  let textareaValue = '';
+
+  const fakeTextarea = {
+    style: {},
+    readOnly: false,
+    set value(v) { textareaValue = v; },
+    get value() { return textareaValue; },
+    setAttribute() {},
+    select() { selected = true; },
+    setSelectionRange() {},
+    remove() { removed = true; },
+  };
+
+  Object.defineProperty(globalThis, 'navigator', {
+    value: {
+      clipboard: {
+        async writeText() {
+          throw new Error('NotAllowedError');
+        },
+      },
+    },
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, 'document', {
+    value: {
+      createElement(tag) {
+        assert.strictEqual(tag, 'textarea');
+        return fakeTextarea;
+      },
+      body: {
+        appendChild() {},
+      },
+      execCommand(cmd) {
+        assert.strictEqual(cmd, 'copy');
+        execCommandCalled = true;
+        return true;
+      },
+    },
+    configurable: true,
+    writable: true,
+  });
+
+  t.after(() => {
+    if (prevNavigator) Object.defineProperty(globalThis, 'navigator', prevNavigator);
+    else delete globalThis.navigator;
+    if (prevDocument) Object.defineProperty(globalThis, 'document', prevDocument);
+    else delete globalThis.document;
+  });
+
+  assert.strictEqual(checkClipboardSupport(), true);
+  await copyToClipboard('https://skolko.app/?c=USD:10');
+  assert.strictEqual(textareaValue, 'https://skolko.app/?c=USD:10');
+  assert.strictEqual(selected, true);
+  assert.strictEqual(execCommandCalled, true);
+  assert.strictEqual(removed, true);
+});
+
+test('copyToClipboard: rejects when both navigator.clipboard and execCommand fail', async (t) => {
+  const server = await createTestViteServer(t, { enableTelegram: false });
+  const { copyToClipboard } = await server.ssrLoadModule('/src/shared/lib/clipboard.ts');
+
+  const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const prevDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+
+  Object.defineProperty(globalThis, 'navigator', {
+    value: {},
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(globalThis, 'document', {
+    value: {
+      createElement() {
+        return { style: {}, select() {}, setSelectionRange() {}, remove() {} };
+      },
+      body: { appendChild() {} },
+      execCommand() { return false; },
+    },
+    configurable: true,
+    writable: true,
+  });
+
+  t.after(() => {
+    if (prevNavigator) Object.defineProperty(globalThis, 'navigator', prevNavigator);
+    else delete globalThis.navigator;
+    if (prevDocument) Object.defineProperty(globalThis, 'document', prevDocument);
+    else delete globalThis.document;
+  });
+
+  await assert.rejects(() => copyToClipboard('https://skolko.app/'));
+});
+
+test('executeShareCurrencies: handles customShare, nativeShare, AbortError, fallback copy, and error states', async (t) => {
+  const server = await createTestViteServer(t, { enableTelegram: false });
+  const { executeShareCurrencies } = await server.ssrLoadModule('/src/features/share-currencies/model.ts');
+
+  withMockWindow(t, { origin: 'https://skolko.app', pathname: '/' });
+
+  // 1. onCustomShare returns true -> skips nativeShare and copy
+  {
+    let nativeCalled = false;
+    let copyCalled = false;
+    let successCalled = false;
+    let customArgs;
+    await executeShareCurrencies({
+      currencies: [{ code: 'USD', amount: 100 }, { code: 'EUR' }],
+      title: 'Skolko',
+      onCustomShare: (currencies, summary) => {
+        customArgs = { currencies, summary };
+        return true;
+      },
+      nativeShare: async () => { nativeCalled = true; },
+      copy: async () => { copyCalled = true; },
+      onCopied: () => {},
+      onError: () => {},
+      onSuccess: () => { successCalled = true; },
+    });
+    assert.deepStrictEqual(customArgs, {
+      currencies: [{ code: 'USD', amount: 100 }, { code: 'EUR' }],
+      summary: '100 USD → EUR',
+    });
+    assert.strictEqual(nativeCalled, false);
+    assert.strictEqual(copyCalled, false);
+    assert.strictEqual(successCalled, true);
+  }
+
+  // 2. onCustomShare returns false -> proceeds to nativeShare with url & text
+  {
+    let sharedPayload;
+    let successCalled = false;
+    await executeShareCurrencies({
+      currencies: [{ code: 'USD', amount: 50 }, { code: 'EUR' }],
+      title: 'Skolko',
+      onCustomShare: () => false,
+      nativeShare: async (data) => { sharedPayload = data; },
+      copy: async () => { throw new Error('should not copy'); },
+      onCopied: () => {},
+      onError: () => {},
+      onSuccess: () => { successCalled = true; },
+    });
+    assert.deepStrictEqual(sharedPayload, {
+      title: 'Skolko',
+      text: '50 USD → EUR',
+      url: 'https://skolko.app/?c=USD:50&c=EUR',
+    });
+    assert.strictEqual(successCalled, true);
+  }
+
+  // 3. nativeShare AbortError -> silent no-op (no copy, no toast, no error, no analytics)
+  {
+    let copyCalled = false;
+    let copiedCalled = false;
+    let errorCalled = false;
+    let successCalled = false;
+    await executeShareCurrencies({
+      currencies: [{ code: 'USD', amount: 50 }],
+      title: 'Skolko',
+      nativeShare: async () => {
+        const err = new Error('Share canceled');
+        err.name = 'AbortError';
+        throw err;
+      },
+      copy: async () => { copyCalled = true; },
+      onCopied: () => { copiedCalled = true; },
+      onError: () => { errorCalled = true; },
+      onSuccess: () => { successCalled = true; },
+    });
+    assert.strictEqual(copyCalled, false);
+    assert.strictEqual(copiedCalled, false);
+    assert.strictEqual(errorCalled, false);
+    assert.strictEqual(successCalled, false);
+  }
+
+  // 4. nativeShare non-abort error -> falls back to clipboard copy + onCopied(summary)
+  {
+    let copiedUrl;
+    let copiedSummary;
+    let errorCalled = false;
+    let successCalled = false;
+    await executeShareCurrencies({
+      currencies: [{ code: 'USD', amount: 50 }, { code: 'RUB' }],
+      title: 'Skolko',
+      nativeShare: async () => {
+        const err = new Error('Permission denied');
+        err.name = 'NotAllowedError';
+        throw err;
+      },
+      copy: async (url) => { copiedUrl = url; },
+      onCopied: (summary) => { copiedSummary = summary; },
+      onError: () => { errorCalled = true; },
+      onSuccess: () => { successCalled = true; },
+    });
+    assert.strictEqual(copiedUrl, 'https://skolko.app/?c=USD:50&c=RUB');
+    assert.strictEqual(copiedSummary, '50 USD → RUB');
+    assert.strictEqual(errorCalled, false);
+    assert.strictEqual(successCalled, true);
+  }
+
+  // 5. No nativeShare, clipboard fails -> calls onError
+  {
+    let errorArg;
+    let successCalled = false;
+    await executeShareCurrencies({
+      currencies: [{ code: 'USD' }],
+      title: 'Skolko',
+      copy: async () => { throw new Error('Clipboard unavailable'); },
+      onCopied: () => {},
+      onError: (err) => { errorArg = err; },
+      onSuccess: () => { successCalled = true; },
+    });
+    assert.ok(errorArg instanceof Error);
+    assert.strictEqual(successCalled, false);
+  }
+});
