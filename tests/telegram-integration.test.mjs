@@ -560,6 +560,8 @@ test('barrel & adapter default: exposes public exports and defaults mapTheme to 
     'loadTelegramSdk',
     'createTelegramAdapter',
     'createInitializedTelegramAdapter',
+    'createTelegramCloudStorage',
+    'isValidCloudStorageKey',
     'mapTelegramTheme',
     'applyTelegramTheme',
     'clearTelegramTheme',
@@ -586,4 +588,320 @@ test('index.html: body rules prefer --background and --foreground with FOUC fall
   assert.match(html, /background:\s*var\(--background,\s*var\(--theme-color-light\)\)/);
   assert.match(html, /color:\s*var\(--foreground,\s*var\(--theme-foreground-dark\)\)/);
   assert.match(html, /color:\s*var\(--foreground,\s*var\(--theme-foreground-light\)\)/);
+});
+
+function createMockCloudStorage(initialData = {}) {
+  const store = new Map(Object.entries(initialData));
+  const calls = {
+    setItem: [],
+    getItem: [],
+    getItems: [],
+    removeItem: [],
+    removeItems: [],
+    getKeys: [],
+  };
+
+  const raw = {
+    setItem(key, value, callback) {
+      calls.setItem.push({ key, value });
+      store.set(key, value);
+      callback?.(null, true);
+    },
+    getItem(key, callback) {
+      calls.getItem.push(key);
+      callback?.(null, store.get(key) ?? '');
+    },
+    getItems(keys, callback) {
+      calls.getItems.push([...keys]);
+      const res = {};
+      for (const k of keys) {
+        if (store.has(k)) res[k] = store.get(k);
+      }
+      callback?.(null, res);
+    },
+    removeItem(key, callback) {
+      calls.removeItem.push(key);
+      store.delete(key);
+      callback?.(null, true);
+    },
+    removeItems(keys, callback) {
+      calls.removeItems.push([...keys]);
+      for (const k of keys) store.delete(k);
+      callback?.(null, true);
+    },
+    getKeys(callback) {
+      calls.getKeys.push([]);
+      callback?.(null, Array.from(store.keys()));
+    },
+  };
+
+  return { raw, calls, store };
+}
+
+function createMockWebApp({ versionAtLeast = true, cloudStorageRaw } = {}) {
+  return {
+    ready() {},
+    onEvent() {},
+    offEvent() {},
+    isVersionAtLeast(ver) {
+      if (typeof versionAtLeast === 'function') return versionAtLeast(ver);
+      return versionAtLeast;
+    },
+    CloudStorage: cloudStorageRaw,
+  };
+}
+
+test('cloudStorage: returns null when version < 6.9, isVersionAtLeast missing, or CloudStorage missing', async (t) => {
+  const { createTelegramCloudStorage } = await loadModule(
+    t,
+    '/src/shared/lib/telegram/cloud-storage.ts',
+  );
+  const { createTelegramAdapter } = await loadModule(
+    t,
+    '/src/shared/lib/telegram/create-telegram-adapter.ts',
+  );
+
+  const mock = createMockCloudStorage();
+
+  // Missing isVersionAtLeast
+  assert.strictEqual(
+    createTelegramCloudStorage({ ready() {}, onEvent() {}, offEvent() {}, CloudStorage: mock.raw }),
+    null,
+  );
+
+  // isVersionAtLeast('6.9') === false
+  assert.strictEqual(
+    createTelegramCloudStorage({
+      ready() {},
+      onEvent() {},
+      offEvent() {},
+      isVersionAtLeast: (v) => v !== '6.9',
+      CloudStorage: mock.raw,
+    }),
+    null,
+  );
+
+  // CloudStorage missing
+  assert.strictEqual(
+    createTelegramCloudStorage({
+      ready() {},
+      onEvent() {},
+      offEvent() {},
+      isVersionAtLeast: () => true,
+    }),
+    null,
+  );
+
+  // Existing minimal webApp adapter has cloudStorage === null
+  const minimalAdapter = createTelegramAdapter({
+    ready() {},
+    onEvent() {},
+    offEvent() {},
+  });
+  assert.strictEqual(minimalAdapter.cloudStorage, null);
+});
+
+test('cloudStorage: setItem, getItems, removeItem, removeItems, and getKeys resolve round-trip data on Bot API >= 6.9', async (t) => {
+  const { createTelegramCloudStorage } = await loadModule(
+    t,
+    '/src/shared/lib/telegram/cloud-storage.ts',
+  );
+  const { createTelegramAdapter } = await loadModule(
+    t,
+    '/src/shared/lib/telegram/create-telegram-adapter.ts',
+  );
+
+  const mock = createMockCloudStorage();
+  const webApp = createMockWebApp({
+    versionAtLeast: (v) => v === '6.9',
+    cloudStorageRaw: mock.raw,
+  });
+
+  const storage = createTelegramCloudStorage(webApp);
+  assert.ok(storage !== null);
+
+  const adapter = createTelegramAdapter(webApp);
+  assert.ok(adapter.cloudStorage !== null);
+
+  // setItem round-trip
+  await storage.setItem('pref_theme', 'dark');
+  await storage.setItem('pref_currency', 'USD');
+  assert.strictEqual(mock.store.get('pref_theme'), 'dark');
+  assert.strictEqual(mock.store.get('pref_currency'), 'USD');
+
+  // getKeys
+  const keys = await storage.getKeys();
+  assert.deepStrictEqual(keys.sort(), ['pref_currency', 'pref_theme']);
+
+  // getItems
+  const items = await storage.getItems(['pref_theme', 'pref_currency']);
+  assert.deepStrictEqual(items, { pref_theme: 'dark', pref_currency: 'USD' });
+
+  // removeItem
+  await storage.removeItem('pref_theme');
+  assert.strictEqual(mock.store.has('pref_theme'), false);
+  const remainingKeys = await storage.getKeys();
+  assert.deepStrictEqual(remainingKeys, ['pref_currency']);
+
+  // removeItems
+  await storage.removeItems(['pref_currency']);
+  assert.strictEqual(mock.store.has('pref_currency'), false);
+  const emptyKeys = await storage.getKeys();
+  assert.deepStrictEqual(emptyKeys, []);
+});
+
+test('cloudStorage: getItems([]) resolves {} and removeItems([]) resolves undefined with 0 SDK calls', async (t) => {
+  const { createTelegramCloudStorage } = await loadModule(
+    t,
+    '/src/shared/lib/telegram/cloud-storage.ts',
+  );
+
+  const mock = createMockCloudStorage({ existing: 'val' });
+  const storage = createTelegramCloudStorage(createMockWebApp({ cloudStorageRaw: mock.raw }));
+
+  const getResult = await storage.getItems([]);
+  assert.deepStrictEqual(getResult, {});
+  assert.strictEqual(mock.calls.getItems.length, 0);
+
+  const removeResult = await storage.removeItems([]);
+  assert.strictEqual(removeResult, undefined);
+  assert.strictEqual(mock.calls.removeItems.length, 0);
+});
+
+test('cloudStorage: rejects invalid keys across methods and value exceeding 4096 chars without calling SDK', async (t) => {
+  const { createTelegramCloudStorage, isValidCloudStorageKey } = await loadModule(
+    t,
+    '/src/shared/lib/telegram/cloud-storage.ts',
+  );
+
+  // Test isValidCloudStorageKey directly
+  assert.strictEqual(isValidCloudStorageKey('valid_key-123'), true);
+  assert.strictEqual(isValidCloudStorageKey('a'.repeat(128)), true);
+  assert.strictEqual(isValidCloudStorageKey(''), false);
+  assert.strictEqual(isValidCloudStorageKey('bad.key'), false);
+  assert.strictEqual(isValidCloudStorageKey('bad key'), false);
+  assert.strictEqual(isValidCloudStorageKey('a'.repeat(129)), false);
+
+  const mock = createMockCloudStorage();
+  const storage = createTelegramCloudStorage(createMockWebApp({ cloudStorageRaw: mock.raw }));
+
+  const invalidKeys = ['', 'bad.key', 'bad key', 'a'.repeat(129)];
+
+  for (const badKey of invalidKeys) {
+    await assert.rejects(() => storage.setItem(badKey, 'val'), /Invalid.*key/i);
+    await assert.rejects(() => storage.getItems([badKey]), /Invalid.*key/i);
+    await assert.rejects(() => storage.getItems(['valid_key', badKey]), /Invalid.*key/i);
+    await assert.rejects(() => storage.removeItem(badKey), /Invalid.*key/i);
+    await assert.rejects(() => storage.removeItems([badKey]), /Invalid.*key/i);
+    await assert.rejects(() => storage.removeItems(['valid_key', badKey]), /Invalid.*key/i);
+  }
+
+  // Ensure 0 SDK calls were made for all rejected invocations
+  assert.strictEqual(mock.calls.setItem.length, 0);
+  assert.strictEqual(mock.calls.getItems.length, 0);
+  assert.strictEqual(mock.calls.removeItem.length, 0);
+  assert.strictEqual(mock.calls.removeItems.length, 0);
+
+  // Value length boundary: 4096 is accepted, 4097 is rejected
+  const value4096 = 'x'.repeat(4096);
+  await storage.setItem('valid_key', value4096);
+  assert.strictEqual(mock.calls.setItem.length, 1);
+
+  const value4097 = 'x'.repeat(4097);
+  await assert.rejects(() => storage.setItem('valid_key', value4097), /exceed|length|value/i);
+  assert.strictEqual(mock.calls.setItem.length, 1);
+});
+
+test('cloudStorage: deduplicates keys and splits 205 keys into 3 SDK calls of 100, 100, 5', async (t) => {
+  const { createTelegramCloudStorage } = await loadModule(
+    t,
+    '/src/shared/lib/telegram/cloud-storage.ts',
+  );
+
+  const initialData = {};
+  const allKeys = [];
+  for (let i = 0; i < 205; i++) {
+    const k = `key_${i}`;
+    allKeys.push(k);
+    initialData[k] = `val_${i}`;
+  }
+
+  const mock = createMockCloudStorage(initialData);
+  const storage = createTelegramCloudStorage(createMockWebApp({ cloudStorageRaw: mock.raw }));
+
+  // Test getItems with deduplication + 205 keys (with a duplicate key_0 added)
+  const keysWithDupe = ['key_0', ...allKeys];
+  const items = await storage.getItems(keysWithDupe);
+
+  assert.strictEqual(Object.keys(items).length, 205);
+  for (let i = 0; i < 205; i++) {
+    assert.strictEqual(items[`key_${i}`], `val_${i}`);
+  }
+
+  assert.strictEqual(mock.calls.getItems.length, 3);
+  assert.strictEqual(mock.calls.getItems[0].length, 100);
+  assert.strictEqual(mock.calls.getItems[1].length, 100);
+  assert.strictEqual(mock.calls.getItems[2].length, 5);
+
+  // Test removeItems with deduplication + 205 keys
+  await storage.removeItems(['key_0', ...allKeys]);
+  assert.strictEqual(mock.calls.removeItems.length, 3);
+  assert.strictEqual(mock.calls.removeItems[0].length, 100);
+  assert.strictEqual(mock.calls.removeItems[1].length, 100);
+  assert.strictEqual(mock.calls.removeItems[2].length, 5);
+  assert.strictEqual(mock.store.size, 0);
+});
+
+test('cloudStorage: rejects with Error when SDK callback passes error, false result, or throws synchronously', async (t) => {
+  const { createTelegramCloudStorage } = await loadModule(
+    t,
+    '/src/shared/lib/telegram/cloud-storage.ts',
+  );
+
+  // 1. SDK callback passes error string
+  const errorRaw = {
+    setItem(k, v, cb) { cb('DISK_FULL'); },
+    getItem(k, cb) { cb('NETWORK_ERROR'); },
+    getItems(keys, cb) { cb('RATE_LIMITED'); },
+    removeItem(k, cb) { cb('ACCESS_DENIED'); },
+    removeItems(keys, cb) { cb('SERVER_ERROR'); },
+    getKeys(cb) { cb('CORRUPTED'); },
+  };
+  const errorStorage = createTelegramCloudStorage(createMockWebApp({ cloudStorageRaw: errorRaw }));
+
+  await assert.rejects(() => errorStorage.setItem('k', 'v'), /DISK_FULL/);
+  await assert.rejects(() => errorStorage.getItems(['k']), /RATE_LIMITED/);
+  await assert.rejects(() => errorStorage.removeItem('k'), /ACCESS_DENIED/);
+  await assert.rejects(() => errorStorage.removeItems(['k']), /SERVER_ERROR/);
+  await assert.rejects(() => errorStorage.getKeys(), /CORRUPTED/);
+
+  // 2. setItem, removeItem, removeItems pass (null, false)
+  const falseRaw = {
+    setItem(k, v, cb) { cb(null, false); },
+    removeItem(k, cb) { cb(null, false); },
+    removeItems(keys, cb) { cb(null, false); },
+    getItems(keys, cb) { cb(null, {}); },
+    getKeys(cb) { cb(null, []); },
+  };
+  const falseStorage = createTelegramCloudStorage(createMockWebApp({ cloudStorageRaw: falseRaw }));
+
+  await assert.rejects(() => falseStorage.setItem('k', 'v'), /Failed to set cloud storage key/);
+  await assert.rejects(() => falseStorage.removeItem('k'), /Failed to remove cloud storage key/);
+  await assert.rejects(() => falseStorage.removeItems(['k']), /Failed to remove cloud storage keys/);
+
+  // 3. SDK method throws synchronously (e.g. WebAppMethodUnsupported)
+  const throwRaw = {
+    setItem() { throw new Error('WebAppMethodUnsupported: setItem'); },
+    getItems() { throw new Error('WebAppMethodUnsupported: getItems'); },
+    removeItem() { throw new Error('WebAppMethodUnsupported: removeItem'); },
+    removeItems() { throw new Error('WebAppMethodUnsupported: removeItems'); },
+    getKeys() { throw new Error('WebAppMethodUnsupported: getKeys'); },
+  };
+  const throwStorage = createTelegramCloudStorage(createMockWebApp({ cloudStorageRaw: throwRaw }));
+
+  await assert.rejects(() => throwStorage.setItem('k', 'v'), /WebAppMethodUnsupported: setItem/);
+  await assert.rejects(() => throwStorage.getItems(['k']), /WebAppMethodUnsupported: getItems/);
+  await assert.rejects(() => throwStorage.removeItem('k'), /WebAppMethodUnsupported: removeItem/);
+  await assert.rejects(() => throwStorage.removeItems(['k']), /WebAppMethodUnsupported: removeItems/);
+  await assert.rejects(() => throwStorage.getKeys(), /WebAppMethodUnsupported: getKeys/);
 });

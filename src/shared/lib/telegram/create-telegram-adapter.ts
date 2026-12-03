@@ -1,3 +1,4 @@
+import { createTelegramCloudStorage } from './cloud-storage';
 import { loadTelegramSdk } from './load-sdk';
 import { mapTelegramTheme } from './map-telegram-theme';
 import type {
@@ -13,6 +14,7 @@ export function createTelegramAdapter(
 ): TelegramAdapter {
   return {
     isAvailable: true,
+    cloudStorage: createTelegramCloudStorage(webApp),
     ready() {
       webApp.ready();
     },
