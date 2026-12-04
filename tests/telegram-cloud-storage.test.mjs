@@ -673,4 +673,163 @@ describe('Telegram CloudStorage sync session', () => {
       }
     }
   });
+
+  test('9. Branch A slow removeItems does not overwrite newer V2 local/cloud state and serializes stale-key ops', async (t) => {
+    const storageEnv = installTestStorage();
+    t.after(storageEnv.restore);
+
+    const server = await createTestViteServer(t);
+    const { createCloudStorageSyncSession, converter } = await loadSyncTestModules(server);
+
+    const operationLog = [];
+    let resolveRemoveStarted;
+    const removeStarted = new Promise((resolve) => {
+      resolveRemoveStarted = resolve;
+    });
+    let releaseRemove;
+    const removeGate = new Promise((resolve) => {
+      releaseRemove = resolve;
+    });
+
+    const { store: cloudStore, calls, adapter } = createFakeCloudStorage(
+      {
+        presets: JSON.stringify([{ id: 'old-cloud', name: 'Old Cloud' }]),
+        'active-preset-id': JSON.stringify('old-cloud'),
+        'converter-lines': JSON.stringify([{ currency: 'USD', amount: 5 }]),
+        'converter-lines-old-cloud': JSON.stringify([{ currency: 'USD', amount: 5 }]),
+      },
+      {
+        async removeItems(keys) {
+          operationLog.push(`removeItems:start:${keys.join(',')}`);
+          resolveRemoveStarted();
+          await removeGate;
+          operationLog.push(`removeItems:end:${keys.join(',')}`);
+        },
+        async setItem(key) {
+          operationLog.push(`setItem:${key}`);
+        },
+      },
+    );
+
+    const session = createCloudStorageSyncSession();
+    t.after(() => session.dispose());
+
+    // Early user edit (V1) before attachAdapter
+    converter.lineAdded({ USD: 1, EUR: 0.9 });
+
+    const attachPromise = session.attachAdapter(adapter);
+    await removeStarted;
+
+    // While removeItems is pending, newer V2 saves arrive for both active key and stale key
+    const v2Lines = [{ currency: 'USD', amount: 999 }];
+    const staleKeyNewLines = [{ currency: 'EUR', amount: 77 }];
+    await converter.saveLinesInStorageFx({ lines: v2Lines, converterId: undefined });
+    await converter.saveLinesInStorageFx({
+      lines: staleKeyNewLines,
+      converterId: 'old-cloud',
+    });
+
+    assert.strictEqual(storageEnv.map.get('converter-lines'), JSON.stringify(v2Lines));
+    assert.strictEqual(
+      calls.setItem.some((c) => c.key === 'converter-lines-old-cloud'),
+      false,
+      'setItem on stale key must wait behind pending removeItems',
+    );
+
+    releaseRemove();
+    await attachPromise;
+    await delay(30);
+
+    assert.strictEqual(calls.removeItems.length, 1);
+    assert.deepStrictEqual(calls.removeItems[0], [
+      'active-preset-id',
+      'converter-lines-old-cloud',
+    ]);
+    assert.strictEqual(storageEnv.map.get('converter-lines'), JSON.stringify(v2Lines));
+    assert.strictEqual(cloudStore.get('converter-lines'), JSON.stringify(v2Lines));
+    assert.strictEqual(cloudStore.has('active-preset-id'), false);
+    assert.strictEqual(
+      cloudStore.get('converter-lines-old-cloud'),
+      JSON.stringify(staleKeyNewLines),
+    );
+
+    const removeEndIdx = operationLog.indexOf(
+      'removeItems:end:active-preset-id,converter-lines-old-cloud',
+    );
+    const staleSetIdx = operationLog.indexOf('setItem:converter-lines-old-cloud');
+    assert.ok(removeEndIdx !== -1 && staleSetIdx !== -1);
+    assert.ok(
+      removeEndIdx < staleSetIdx,
+      `expected removeItems to finish before setItem on stale key, got: ${operationLog.join(' -> ')}`,
+    );
+
+    await delay(1150);
+  });
+
+  test('10. Branch B cold start removes dangling or corrupt active-preset-id from CloudStorage', async (t) => {
+    // Part A: dangling active-preset-id referencing missing preset
+    {
+      const storageEnv = installTestStorage({
+        initialLocal: {
+          'active-preset-id': JSON.stringify('ghost'),
+        },
+      });
+      try {
+        const server = await createTestViteServer(t);
+        const { createCloudStorageSyncSession, presets } = await loadSyncTestModules(server);
+
+        const { store: cloudStore, calls, adapter } = createFakeCloudStorage({
+          presets: JSON.stringify([{ id: 'p1', name: 'Trip' }]),
+          'active-preset-id': JSON.stringify('ghost'),
+          'converter-lines': JSON.stringify([{ currency: 'USD', amount: 15 }]),
+        });
+
+        const session = createCloudStorageSyncSession();
+        try {
+          await session.attachAdapter(adapter);
+
+          assert.strictEqual(presets.$activePresetId.getState(), undefined);
+          assert.strictEqual(storageEnv.map.has('active-preset-id'), false);
+          assert.deepStrictEqual(calls.removeItems, [['active-preset-id']]);
+          assert.strictEqual(cloudStore.has('active-preset-id'), false);
+          await delay(1150);
+          assert.strictEqual(calls.setItem.length, 0);
+        } finally {
+          session.dispose();
+        }
+      } finally {
+        storageEnv.restore();
+      }
+    }
+
+    // Part B: corrupt active-preset-id JSON
+    {
+      const storageEnv = installTestStorage();
+      try {
+        const server = await createTestViteServer(t);
+        const { createCloudStorageSyncSession, presets } = await loadSyncTestModules(server);
+
+        const { store: cloudStore, calls, adapter } = createFakeCloudStorage({
+          presets: JSON.stringify([{ id: 'p1', name: 'Trip' }]),
+          'active-preset-id': '{broken',
+          'converter-lines': JSON.stringify([{ currency: 'USD', amount: 15 }]),
+        });
+
+        const session = createCloudStorageSyncSession();
+        try {
+          await session.attachAdapter(adapter);
+
+          assert.strictEqual(presets.$activePresetId.getState(), undefined);
+          assert.deepStrictEqual(calls.removeItems, [['active-preset-id']]);
+          assert.strictEqual(cloudStore.has('active-preset-id'), false);
+          await delay(1150);
+          assert.strictEqual(calls.setItem.length, 0);
+        } finally {
+          session.dispose();
+        }
+      } finally {
+        storageEnv.restore();
+      }
+    }
+  });
 });

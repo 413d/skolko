@@ -1,4 +1,4 @@
-import { createEvent } from 'effector';
+import { createEvent, type EventCallable } from 'effector';
 
 import {
   isValidCloudStorageKey,
@@ -50,22 +50,52 @@ export type CloudStorageSyncSession = {
 type Unsubscribe = () => void;
 
 const LINES_KEY_PREFIX = `${LINES_STORAGE_KEY}-`;
-const DEFAULT_LINES: Line[] = [{ currency: DEFAULT_CURRENCY_FIAT, amount: 0 }];
-const DEFAULT_CONVERTER_LINES_JSON = JSON.stringify(DEFAULT_LINES);
 
-const presetsHydrated = createEvent<Preset[]>();
-const activePresetIdHydrated = createEvent<PresetId | undefined>();
-const converterHydrated = createEvent<{
-  converterId: string | undefined;
-  lines?: Line[];
-}>();
+type HydrationUnits = {
+  presetsHydrated: EventCallable<Preset[]>;
+  activePresetIdHydrated: EventCallable<PresetId | undefined>;
+  converterHydrated: EventCallable<{
+    converterId: PresetId | undefined;
+    lines?: Line[];
+  }>;
+  defaultLines: Line[];
+  defaultConverterLinesJson: string;
+};
 
-$presets.on(presetsHydrated, (currentPresets, nextPresets) =>
-  nextPresets.length === 0 && currentPresets.length === 0 ? currentPresets : nextPresets,
-);
-$activePresetId.on(activePresetIdHydrated, (_, id) => id);
-$converterId.on(converterHydrated, (_, { converterId }) => converterId);
-$lines.on(converterHydrated, (currentLines, { lines }) => lines ?? currentLines);
+let hydrationUnits: HydrationUnits | null = null;
+
+function getHydrationUnits(): HydrationUnits {
+  if (hydrationUnits) {
+    return hydrationUnits;
+  }
+
+  const defaultLines: Line[] = [{ currency: DEFAULT_CURRENCY_FIAT, amount: 0 }];
+  const defaultConverterLinesJson = JSON.stringify(defaultLines);
+  const presetsHydrated = createEvent<Preset[]>('telegramCloudPresetsHydrated');
+  const activePresetIdHydrated = createEvent<PresetId | undefined>(
+    'telegramCloudActivePresetHydrated',
+  );
+  const converterHydrated = createEvent<{
+    converterId: PresetId | undefined;
+    lines?: Line[];
+  }>('telegramCloudConverterHydrated');
+
+  $presets.on(presetsHydrated, (currentPresets, nextPresets) =>
+    nextPresets.length === 0 && currentPresets.length === 0 ? currentPresets : nextPresets,
+  );
+  $activePresetId.on(activePresetIdHydrated, (_, id) => id);
+  $converterId.on(converterHydrated, (_, { converterId }) => converterId);
+  $lines.on(converterHydrated, (currentLines, { lines }) => lines ?? currentLines);
+
+  hydrationUnits = {
+    presetsHydrated,
+    activePresetIdHydrated,
+    converterHydrated,
+    defaultLines,
+    defaultConverterLinesJson,
+  };
+  return hydrationUnits;
+}
 
 const isPresetLinesStorageKey = (key: string): boolean =>
   key.startsWith(LINES_KEY_PREFIX) && key.length > LINES_KEY_PREFIX.length;
@@ -176,7 +206,10 @@ const snapshotLocalSyncEntries = (): Map<string, string> => {
   return snapshot;
 };
 
-const isNonTrivialLocalData = (snapshot: Map<string, string>): boolean => {
+const isNonTrivialLocalData = (
+  snapshot: Map<string, string>,
+  defaultConverterLinesJson: string,
+): boolean => {
   const presets = parsePresets(snapshot.get(PRESETS_STORAGE_KEY));
   if (presets && presets.length > 0) return true;
 
@@ -188,7 +221,7 @@ const isNonTrivialLocalData = (snapshot: Map<string, string>): boolean => {
   }
 
   const defaultLinesRaw = snapshot.get(LINES_STORAGE_KEY);
-  if (defaultLinesRaw !== undefined && defaultLinesRaw !== DEFAULT_CONVERTER_LINES_JSON) {
+  if (defaultLinesRaw !== undefined && defaultLinesRaw !== defaultConverterLinesJson) {
     return true;
   }
 
@@ -205,9 +238,19 @@ const writeLocalJson = (key: string, serialized: string): void => {
 export function createCloudStorageSyncSession(options?: {
   warn?: (...args: unknown[]) => void;
 }): CloudStorageSyncSession {
+  const {
+    presetsHydrated,
+    activePresetIdHydrated,
+    converterHydrated,
+    defaultLines,
+    defaultConverterLinesJson,
+  } = getHydrationUnits();
   const warn = options?.warn ?? console.warn.bind(console);
   const initialSnapshot = snapshotLocalSyncEntries();
-  const hasInitialNonTrivialData = isNonTrivialLocalData(initialSnapshot);
+  const hasInitialNonTrivialData = isNonTrivialLocalData(
+    initialSnapshot,
+    defaultConverterLinesJson,
+  );
 
   let disposed = false;
   let hasUserEdited = false;
@@ -322,9 +365,6 @@ export function createCloudStorageSyncSession(options?: {
 
       // Branch A: user edited locally before CloudStorage hydration completed
       if (hasUserEdited) {
-        cloudStorage = storage;
-        lastSyncedValues.clear();
-
         const currentPresets = $presets.getState();
         const currentPresetIds = new Set(currentPresets.map((preset) => preset.id));
         const currentActivePresetId = $activePresetId.getState();
@@ -374,25 +414,57 @@ export function createCloudStorageSyncSession(options?: {
         }
 
         const staleCloudKeys = syncCloudKeys.filter((key) => !localStateMap.has(key));
-        if (staleCloudKeys.length > 0) {
-          try {
-            await storage.removeItems(staleCloudKeys);
-          } catch (error) {
-            warn('Failed to remove stale CloudStorage keys:', error);
+        const staleCloudKeySet = new Set(staleCloudKeys);
+
+        lastSyncedValues.clear();
+        for (const key of syncCloudKeys) {
+          if (!staleCloudKeySet.has(key)) {
+            const cloudValue = cloudItems[key];
+            if (typeof cloudValue === 'string') {
+              lastSyncedValues.set(key, cloudValue);
+            }
           }
-          if (isDisposed()) return;
         }
 
-        const pushPromises: Array<Promise<void>> = [];
-        for (const [key, serialized] of localStateMap.entries()) {
-          writeLocalJson(key, serialized);
-          if (cloudItems[key] === serialized) {
-            lastSyncedValues.set(key, serialized);
-          } else if (isValidCloudStorageKey(key)) {
-            pushPromises.push(syncSetItem(key, serialized));
+        const pendingPromises: Array<Promise<void>> = [];
+
+        if (staleCloudKeys.length > 0) {
+          let sharedRemovePromise: Promise<void> | null = null;
+          const runSharedRemove = (): Promise<void> => {
+            sharedRemovePromise ??= (async () => {
+              if (isDisposed()) return;
+              try {
+                await storage.removeItems(staleCloudKeys);
+                if (!isDisposed()) {
+                  for (const key of staleCloudKeys) {
+                    lastSyncedValues.delete(key);
+                  }
+                }
+              } catch (error) {
+                warn('Failed to remove stale CloudStorage keys:', error);
+              }
+            })();
+            return sharedRemovePromise;
+          };
+
+          for (const key of staleCloudKeys) {
+            pendingPromises.push(enqueueKeyOperation(key, runSharedRemove));
           }
         }
-        await Promise.all(pushPromises);
+
+        for (const [key, serialized] of localStateMap.entries()) {
+          writeLocalJson(key, serialized);
+        }
+
+        cloudStorage = storage;
+
+        for (const [key, serialized] of localStateMap.entries()) {
+          if (cloudItems[key] !== serialized && isValidCloudStorageKey(key)) {
+            pendingPromises.push(syncSetItem(key, serialized));
+          }
+        }
+
+        await Promise.all(pendingPromises);
         return;
       }
 
@@ -410,6 +482,10 @@ export function createCloudStorageSyncSession(options?: {
 
       const validCloudPresetLines = new Map<string, Line[]>();
       const orphanedCloudKeys: string[] = [];
+
+      if (ACTIVE_PRESET_STORAGE_KEY in cloudItems && cloudActivePresetId === undefined) {
+        orphanedCloudKeys.push(ACTIVE_PRESET_STORAGE_KEY);
+      }
 
       for (const key of syncCloudKeys) {
         if (!isPresetLinesStorageKey(key)) continue;
@@ -466,7 +542,7 @@ export function createCloudStorageSyncSession(options?: {
           : (cloudDefaultLines ?? []);
         const rates = $rates.getState();
         const hydratedLines = activeRawLines.length === 0
-          ? DEFAULT_LINES
+          ? defaultLines
           : (rates ? recalculateLines(activeRawLines, rates) : activeRawLines);
 
         const isTempMode = $tempMode.getState();
@@ -510,7 +586,7 @@ export function createCloudStorageSyncSession(options?: {
         }
         await Promise.all(migrationPromises);
       } else {
-        lastSyncedValues.set(LINES_STORAGE_KEY, DEFAULT_CONVERTER_LINES_JSON);
+        lastSyncedValues.set(LINES_STORAGE_KEY, defaultConverterLinesJson);
       }
     } catch (error) {
       warn('Failed to initialize CloudStorage sync session:', error);
