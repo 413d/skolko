@@ -30,10 +30,14 @@ export type TelegramTheme = {
 
 export type TelegramWebApp = {
   initData?: string;
+  initDataUnsafe?: {
+    start_param?: string;
+  };
   platform?: string;
   colorScheme?: string;
   themeParams?: TelegramThemeParams;
   ready: () => void;
+  openTelegramLink?: (url: string) => void;
   onEvent: (eventType: 'themeChanged', callback: () => void) => void;
   offEvent: (eventType: 'themeChanged', callback: () => void) => void;
 };
@@ -43,4 +47,6 @@ export type TelegramAdapter = {
   ready: () => void;
   getTheme: () => TelegramTheme;
   subscribeToThemeChange: (callback: (theme: TelegramTheme) => void) => () => void;
+  getStartParam: () => string | undefined;
+  openTelegramLink: (url: string) => boolean;
 };

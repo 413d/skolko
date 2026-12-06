@@ -4,46 +4,54 @@ import { toast } from 'sonner';
 
 import { appConfig } from '@/shared/config';
 import { trackEvent } from '@/shared/lib/analytics';
-import { checkClipboardSupport, copyToClipboard } from '@/shared/lib/clipboard';
+import { copyToClipboard } from '@/shared/lib/clipboard';
 import { Button } from '@/shared/ui';
 
-import { createURLWithSharedCurrencies } from '../model';
+import { executeShareCurrencies, type CustomShareHandler } from '../model';
 import type { SharedCurrency } from '../types';
 
 type Props = {
   currencies: SharedCurrency[];
   size?: 'icon' | 'default' | 'lg';
   className?: string;
+  onCustomShare?: CustomShareHandler;
 };
 
-export const ShareCurrenciesButton: FC<Props> = ({ currencies, size = 'icon', className }) => {
+export const ShareCurrenciesButton: FC<Props> = ({
+  currencies,
+  size = 'icon',
+  className,
+  onCustomShare,
+}) => {
   if (currencies.length === 0) return null;
 
   const handleShare = async () => {
-    try {
-      const url = createURLWithSharedCurrencies(currencies);
+    const nativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function'
+      ? (data: ShareData) => navigator.share(data)
+      : undefined;
 
-      if (typeof navigator !== 'undefined' && 'share' in navigator) {
-        await navigator.share({
-          title: `Currencies to convert in ${appConfig.title}`,
-          url,
-        });
-      } else if (checkClipboardSupport()) {
-        await copyToClipboard(url);
-        toast.info('Share link copied.', {
-          description: url,
+    await executeShareCurrencies({
+      currencies,
+      title: appConfig.title,
+      onCustomShare,
+      nativeShare,
+      copy: copyToClipboard,
+      onCopied: (summary) => {
+        toast.success('Link copied', {
+          description: summary || undefined,
           duration: 3000,
           dismissible: true,
         });
-      } else {
-        toast.error('Sharing is not supported on this device.');
-      }
-      // analytics: trackEvent — no Effector unit
-      trackEvent('currencies_shared');
-    } catch (error) {
-      console.error('Error sharing currencies:', error);
-      toast.error('Could not share currencies.');
-    }
+      },
+      onError: (error) => {
+        console.error('Error sharing currencies:', error);
+        toast.error('Could not share currencies.');
+      },
+      onSuccess: () => {
+        // analytics: trackEvent — no Effector unit
+        trackEvent('currencies_shared');
+      },
+    });
   };
 
   return (

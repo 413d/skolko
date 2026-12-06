@@ -1,16 +1,27 @@
-import { useEffect, type FC } from 'react';
+import { useEffect, useRef, type FC } from 'react';
 
 import { CurrenciesConverter, useConverterActions, useCurrentCurrencies, useTempCurrencies } from '@/features/currency-convert';
 import { PresetManager, usePreset } from '@/features/preset-management';
-import { ShareCurrenciesButton, useSharedCurrencies } from '@/features/share-currencies';
+import {
+  ShareCurrenciesButton,
+  useSharedCurrencies,
+  type CustomShareHandler,
+  type SharedCurrency,
+} from '@/features/share-currencies';
 import { Button } from '@/shared/ui';
 import { ListRestart } from 'lucide-react';
 
 type ConverterWithPresetsProps = {
   className?: string;
+  externalSharedCurrencies?: SharedCurrency[];
+  onCustomShare?: CustomShareHandler;
 };
 
-export const ConverterWithPresets: FC<ConverterWithPresetsProps> = ({ className }) => {
+export const ConverterWithPresets: FC<ConverterWithPresetsProps> = ({
+  className,
+  externalSharedCurrencies,
+  onCustomShare,
+}) => {
   const { onDelete: onConverterDeleted } = useConverterActions();
   const {
     provideTempCurrencies,
@@ -20,12 +31,30 @@ export const ConverterWithPresets: FC<ConverterWithPresetsProps> = ({ className 
   } = useTempCurrencies();
 
   const [sharedCurrencies, clearSharedCurrencies] = useSharedCurrencies();
+  const hadUrlSharedRef = useRef(sharedCurrencies.length > 0);
+  const appliedExternalRef = useRef<SharedCurrency[] | undefined>(undefined);
+
   useEffect(() => {
     if (sharedCurrencies.length > 0) {
+      hadUrlSharedRef.current = true;
       provideTempCurrencies(sharedCurrencies.map(({ code, amount }) => ({ currency: code, amount: amount ?? 0 })));
       clearSharedCurrencies();
     }
   }, [sharedCurrencies, provideTempCurrencies, clearSharedCurrencies]);
+
+  useEffect(() => {
+    if (
+      !hadUrlSharedRef.current &&
+      externalSharedCurrencies &&
+      externalSharedCurrencies.length > 0 &&
+      appliedExternalRef.current !== externalSharedCurrencies
+    ) {
+      appliedExternalRef.current = externalSharedCurrencies;
+      provideTempCurrencies(
+        externalSharedCurrencies.map(({ code, amount }) => ({ currency: code, amount: amount ?? 0 })),
+      );
+    }
+  }, [externalSharedCurrencies, provideTempCurrencies]);
 
   const [preset, setPreset] = usePreset();
 
@@ -76,25 +105,32 @@ export const ConverterWithPresets: FC<ConverterWithPresetsProps> = ({ className 
           Reset shared currencies
         </Button>
       ) : (
-        <Share className="mt-4 w-full" />
+        <Share className="mt-4 w-full" onCustomShare={onCustomShare} />
       )}
     </div>
   );
 };
 
-function Share({ className }: { className?: string }) {
+function Share({
+  className,
+  onCustomShare,
+}: {
+  className?: string;
+  onCustomShare?: CustomShareHandler;
+}) {
   const rawCurrencies = useCurrentCurrencies();
 
   const currencies = rawCurrencies?.map(({ currency, amount }, idx) => {
     if (idx === 0) return { code: currency, amount };
     return { code: currency };
   }) ?? [];
-  
+
   return (
     <ShareCurrenciesButton
       currencies={currencies}
       size="lg"
       className={className}
+      onCustomShare={onCustomShare}
     />
   );
 }
