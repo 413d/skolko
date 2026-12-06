@@ -120,13 +120,17 @@ const AppContent = () => {
       >
         Skip to main content
       </a>
-      <header className="app-header border-b border-secondary/80 bg-background/90 px-2 py-2 sm:px-3">
-        <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-3">
-          <a href={appConfig.baseUrl} title={appConfig.title} className="shrink-0 touch-callout-none">
+      <header className="app-header border-b border-border/70 bg-background/85 px-2 py-2 sm:px-3">
+        <div className="mx-auto flex w-full max-w-xl items-center justify-between gap-3">
+          <a
+            href={appConfig.baseUrl}
+            title={appConfig.title}
+            className="shrink-0 rounded-md touch-callout-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
             <img className="w-9 dark:invert sm:w-10" src={logo} alt={appConfig.title} />
           </a>
 
-          <h1 className="min-w-0 flex-1 truncate text-center text-lg font-mono tracking-[0.2em] sm:text-2xl">
+          <h1 className="min-w-0 flex-1 truncate text-center text-lg font-mono font-semibold tracking-[0.16em] sm:text-xl">
             {appConfig.title}
           </h1>
 

@@ -2,9 +2,19 @@ import { useState, type FC } from 'react';
 import { useUnit } from 'effector-react';
 import { CirclePlus, Pencil, Trash2 } from 'lucide-react';
 
-import { Button, cn } from '@/shared/ui';
+import {
+  Button,
+  cn,
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/shared/ui';
 
-import { createPresetFx, presetDeleted, presetRenamed } from '../model/presets';
+import { $presets, createPresetFx, presetDeleted, presetRenamed } from '../model/presets';
 
 import { PresetSelect } from './preset-select';
 import { PresetForm } from './preset-form';
@@ -26,13 +36,28 @@ export const PresetManager: FC<Props> = ({
   formForced,
   className,
 }) => {
-  const [createPreset, renamePreset, deletePreset] = useUnit([
+  const [createPreset, renamePreset, deletePreset, presets] = useUnit([
     createPresetFx,
     presetRenamed,
     presetDeleted,
+    $presets,
   ] as const);
 
   const [formType, setFormType] = useState<'create' | 'update'>();
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  const activePresetName = presets.find((preset) => preset.id === activePresetId)?.name;
+
+  const deleteActivePreset = () => {
+    if (!activePresetId) return;
+    deletePreset(activePresetId);
+    onDeletePreset?.(activePresetId);
+  };
+
+  const requestDelete = () => {
+    if (!activePresetId) return;
+    setConfirmingDelete(true);
+  };
 
   if (formType !== undefined || formForced) {
     const type = formForced
@@ -43,6 +68,7 @@ export const PresetManager: FC<Props> = ({
         key={activePresetId ?? 'new'}
         id={type === 'update' ? activePresetId : undefined}
         className={className}
+        autoFocus={!formForced}
         onClose={formForced ? (() => onSelectPreset(activePresetId)) : (() => setFormType(undefined))}
         onSubmit={(name) => {
           if (type === 'update') {
@@ -60,11 +86,12 @@ export const PresetManager: FC<Props> = ({
   }
 
   return (
-    <div className={cn(className, 'flex justify-between gap-2')}>
+    <div className={cn(className, 'flex items-center justify-between gap-2')}>
       <Button
         size="icon"
         variant="default"
         aria-label="New preset"
+        title="New preset"
         className="cursor-pointer"
         onClick={() => setFormType('create')}
       >
@@ -72,7 +99,7 @@ export const PresetManager: FC<Props> = ({
       </Button>
 
       <PresetSelect
-        className="flex-1"
+        className="min-w-0 flex-1"
         activePresetId={activePresetId ?? ''}
         onSelectPreset={onSelectPreset}
       />
@@ -82,6 +109,7 @@ export const PresetManager: FC<Props> = ({
           size="icon"
           variant="outline"
           aria-label="Rename preset"
+          title="Rename preset"
           className="cursor-pointer"
           onClick={() => setFormType('update')}
         >
@@ -92,15 +120,41 @@ export const PresetManager: FC<Props> = ({
           size="icon"
           variant="outline"
           aria-label="Delete preset"
-          className="cursor-pointer"
-          onClick={() => {
-            deletePreset(activePresetId);
-            onDeletePreset?.(activePresetId);
-          }}
+          title="Delete preset"
+          className="cursor-pointer text-muted-foreground hover:border-destructive-foreground/40 hover:text-destructive-foreground"
+          onClick={requestDelete}
         >
           <Trash2 />
         </Button>
       </>)}
+
+      <Dialog open={confirmingDelete} onOpenChange={setConfirmingDelete}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>
+              {activePresetName ? `Delete “${activePresetName}”?` : 'Delete preset?'}
+            </DialogTitle>
+            <DialogDescription>
+              The preset and its currencies will be removed.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="outline" className="cursor-pointer">Cancel</Button>
+            </DialogClose>
+            <Button
+              variant="destructive"
+              className="cursor-pointer"
+              onClick={() => {
+                setConfirmingDelete(false);
+                deleteActivePreset();
+              }}
+            >
+              Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

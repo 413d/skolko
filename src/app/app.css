@@ -119,6 +119,17 @@
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
   }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 }
 
 @layer components {
@@ -174,6 +185,10 @@
       max-height: none !important;
       transform: none !important;
       scroll-padding-bottom: max(1rem, var(--keyboard-inset-height)) !important;
+    }
+
+    html[data-keyboard-open='true'] [data-slot='popover-content'] [data-slot='command-list'] {
+      max-height: none !important;
     }
   }
 }

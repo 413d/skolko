@@ -92,11 +92,23 @@ export const CurrencyLines = ({ rates, isRatesLoading, converterId }: Props) => 
     }
   };
 
+  const draggedLine = currencyToDrag
+    ? lines?.find((l) => l.currency === currencyToDrag)
+    : undefined;
+
   if ((isRatesLoading && rates === undefined) || lines === undefined) {
     return <CurrencyLinesSkeleton
       lineCount={Math.max(2, lines?.length ?? 0)}
       canCopy={canCopy}
     />;
+  }
+
+  if (rates !== undefined && lines.length === 0) {
+    return (
+      <p className="py-5 text-center text-sm text-muted-foreground">
+        No currencies added yet.
+      </p>
+    );
   }
 
   return (
@@ -105,47 +117,53 @@ export const CurrencyLines = ({ rates, isRatesLoading, converterId }: Props) => 
       collisionDetection={closestCenter}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
+      onDragCancel={() => setCurrencyToDrag(undefined)}
     >
       <SortableContext
         items={lines.map(l => l.currency)}
         strategy={verticalListSortingStrategy}
       >
-        {lines.map((v) => rates?.[v.currency] !== undefined && (
-          <CurrencyLine
-            className="mb-4"
-            key={v.currency}
-            currencies={currencies}
-            amount={v.amount}
-            currency={v.currency}
-            onAmountChange={(newAmount) => onAmountChange({
-              line: v,
-              newAmount,
-              rates,
-            })}
-            onCurrencyChange={(newCurrency) => {
-              if (usedCurrencies.has(newCurrency)) {
-                toast.error(`Already added: ${newCurrency}.`);
-                return;
-              }
-              onCurrencyChange({
+        <div className="space-y-2.5">
+          {lines.map((v) => rates?.[v.currency] !== undefined && (
+            <CurrencyLine
+              key={v.currency}
+              currencies={currencies}
+              amount={v.amount}
+              currency={v.currency}
+              onAmountChange={(newAmount) => onAmountChange({
                 line: v,
-                newCurrency,
+                newAmount,
                 rates,
-              });
-            }}
-            onDelete={() => !isRatesLoading && onDeleteLine(v)}
-            onCopy={canCopy ? (() => {
-              copy(`${String(v.amount)} ${v.currency}`);
-              // analytics: trackEvent — no Effector unit
-              trackEvent('value_copied', { currency: v.currency.toUpperCase() });
-            }) : undefined}
-          />
-        ))}
+              })}
+              onCurrencyChange={(newCurrency) => {
+                if (usedCurrencies.has(newCurrency)) {
+                  toast.error(`Already added: ${newCurrency}.`);
+                  return;
+                }
+                onCurrencyChange({
+                  line: v,
+                  newCurrency,
+                  rates,
+                });
+              }}
+              onDelete={() => !isRatesLoading && onDeleteLine(v)}
+              onCopy={canCopy ? (async () => {
+                const ok = await copy(`${String(v.amount)} ${v.currency}`);
+                if (ok) {
+                  // analytics: trackEvent — no Effector unit
+                  trackEvent('value_copied', { currency: v.currency.toUpperCase() });
+                }
+                return ok;
+              }) : undefined}
+            />
+          ))}
+        </div>
       </SortableContext>
       <DragOverlay>
-        {currencyToDrag && (
+        {draggedLine && (
           <CurrencyLineDragOverlay
-            currency={currencyToDrag}
+            currency={draggedLine.currency}
+            amount={draggedLine.amount}
             canCopy={canCopy}
           />
         )}
@@ -163,14 +181,13 @@ function CurrencyLinesSkeleton({
   canCopy = true,
 }: SkeletonProps) {
   return (
-    <>
+    <div className="space-y-2.5">
       {Array.from({ length: lineCount }).map((_, index) => (
         <CurrencyLineSkeleton
           key={index}
-          className="mb-4"
           canCopy={canCopy}
         />
       ))}
-    </>
+    </div>
   );
 };

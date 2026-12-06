@@ -89,23 +89,23 @@ export const ConverterWithPresets: FC<ConverterWithPresetsProps> = ({
         onSelectPreset={onSelectPreset}
         onDeletePreset={onDeletePreset}
         formForced={isTempCurrencyMode}
-        className="mb-4 w-full"
+        className="mb-3 w-full"
       />
-      <CurrenciesConverter className="w-full mt-4" id={presetToShow} />
+      <CurrenciesConverter className="w-full" id={presetToShow} />
       {isTempCurrencyMode ? (
         <Button
           variant="destructive"
           size="lg"
           aria-label="Reset shared currencies"
           title="Reset shared currencies"
-          className="mt-4 w-full"
+          className="mt-3 w-full cursor-pointer"
           onClick={() => clearTempCurrencies({ converterId: preset })}
         >
           <ListRestart />
           Reset shared currencies
         </Button>
       ) : (
-        <Share className="mt-4 w-full" onCustomShare={onCustomShare} />
+        <Share className="mt-3 w-full" onCustomShare={onCustomShare} />
       )}
     </div>
   );

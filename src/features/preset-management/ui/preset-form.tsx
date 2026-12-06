@@ -5,15 +5,16 @@ import { CircleX, Save } from 'lucide-react';
 import { Input, Button, cn } from '@/shared/ui';
 
 import { $presets } from '../model/presets';
-import { clearName } from '../lib/name';
+import { validatePresetName } from '../lib/name';
 import { useUnit } from 'effector-react';
 
 export const PresetForm: FC<{
   id?: string,
   className?: string,
+  autoFocus?: boolean,
   onClose?: () => void,
   onSubmit: (name: string) => void,
-}> = ({ id, className, onClose, onSubmit }) => {
+}> = ({ id, className, autoFocus = true, onClose, onSubmit }) => {
   const presets = useUnit($presets);
 
   const presetName = id && presets.find(p => p.id === id)?.name;
@@ -22,25 +23,41 @@ export const PresetForm: FC<{
   const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
 
-    const validName = clearName(name);
-
-    if (!validName) {
-      toast.error('Enter a preset name.');
+    const result = validatePresetName(name, presets, id);
+    if (!result.ok) {
+      toast.error(result.error);
       return;
     }
 
-    if (presets.some(preset => preset.name === validName)) {
-      toast.error('Name already in use.');
-      return;
-    }
-
-    onSubmit(validName);
+    onSubmit(result.name);
   };
 
   return (
-    <form className={cn('flex items-center gap-2', className)} onSubmit={handleSubmit}>
-      <Input placeholder="Preset name" value={name} onChange={e => setName(e.target.value)} />
-      <Button type="submit" size="icon" variant="outline" aria-label="Save preset" className="cursor-pointer">
+    <form
+      className={cn('flex items-center gap-2', className)}
+      onSubmit={handleSubmit}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && typeof onClose === 'function') {
+          e.preventDefault();
+          onClose();
+        }
+      }}
+    >
+      <Input
+        autoFocus={autoFocus}
+        aria-label="Preset name"
+        placeholder="Preset name"
+        value={name}
+        onChange={e => setName(e.target.value)}
+      />
+      <Button
+        type="submit"
+        size="icon"
+        variant="default"
+        aria-label="Save preset"
+        title="Save preset"
+        className="shrink-0 cursor-pointer"
+      >
         <Save />
       </Button>
       {typeof onClose === 'function' && (
@@ -49,8 +66,9 @@ export const PresetForm: FC<{
           size="icon"
           variant="outline"
           aria-label="Cancel"
+          title="Cancel"
           onClick={onClose}
-          className="cursor-pointer"
+          className="shrink-0 cursor-pointer"
         >
           <CircleX />
         </Button>

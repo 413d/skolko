@@ -5,20 +5,21 @@ import { checkClipboardSupport, copyToClipboard } from '@/shared/lib/clipboard';
 export const useCopy = () => {
   const canCopy = checkClipboardSupport();
 
-  const copy = (textToCopy: string) => {
+  const copy = async (textToCopy: string): Promise<boolean> => {
     if (!canCopy) {
       toast.error('Clipboard not available.');
-      return;
+      return false;
     }
 
-    copyToClipboard(textToCopy)
-      .then(() => {
-        toast.info(`Copied: ${textToCopy}`);
-      })
-      .catch((error: unknown) => {
-        console.error('Failed to copy:', error);
-        toast.error('Could not copy.');
-      });
+    try {
+      await copyToClipboard(textToCopy);
+      toast.info(`Copied: ${textToCopy}`);
+      return true;
+    } catch (error: unknown) {
+      console.error('Failed to copy:', error);
+      toast.error('Could not copy.');
+      return false;
+    }
   };
 
   return { canCopy, copy } as const;
