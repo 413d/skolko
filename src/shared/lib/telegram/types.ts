@@ -28,6 +28,23 @@ export type TelegramTheme = {
   colorScheme: TelegramColorScheme;
 };
 
+export type TelegramCloudStorageRaw = {
+  setItem: (key: string, value: string, callback?: (error: string | null, result?: boolean) => void) => void;
+  getItem: (key: string, callback?: (error: string | null, result?: string) => void) => void;
+  getItems: (keys: string[], callback?: (error: string | null, result?: Record<string, string>) => void) => void;
+  removeItem: (key: string, callback?: (error: string | null, result?: boolean) => void) => void;
+  removeItems: (keys: string[], callback?: (error: string | null, result?: boolean) => void) => void;
+  getKeys: (callback?: (error: string | null, result?: string[]) => void) => void;
+};
+
+export type TelegramCloudStorage = {
+  getKeys: () => Promise<string[]>;
+  getItems: (keys: string[]) => Promise<Record<string, string>>;
+  setItem: (key: string, value: string) => Promise<void>;
+  removeItem: (key: string) => Promise<void>;
+  removeItems: (keys: string[]) => Promise<void>;
+};
+
 export type TelegramWebApp = {
   initData?: string;
   initDataUnsafe?: {
@@ -40,10 +57,13 @@ export type TelegramWebApp = {
   openTelegramLink?: (url: string) => void;
   onEvent: (eventType: 'themeChanged', callback: () => void) => void;
   offEvent: (eventType: 'themeChanged', callback: () => void) => void;
+  isVersionAtLeast?: (version: string) => boolean;
+  CloudStorage?: TelegramCloudStorageRaw;
 };
 
 export type TelegramAdapter = {
   readonly isAvailable: true;
+  readonly cloudStorage?: TelegramCloudStorage | null;
   ready: () => void;
   getTheme: () => TelegramTheme;
   subscribeToThemeChange: (callback: (theme: TelegramTheme) => void) => () => void;

@@ -140,6 +140,21 @@ test('thin bundle: omits telegram chunk, SDK/provider code, and SW rules when VI
         /telegram|tgwebapp|@twa-dev/i,
         `thin asset ${file} (flag=${String(flagValue)}) must contain zero Telegram code`,
       );
+      assert.doesNotMatch(
+        code,
+        /CloudStorage|saveStorageValue|getStorageValues|deleteStorageValues|getStorageKeys|cloud-storage-sync|telegramCloud/i,
+        `thin asset ${file} (flag=${String(flagValue)}) must contain zero CloudStorage sync code`,
+      );
+      assert.doesNotMatch(
+        code,
+        /\.on\([^)]*,\s*\(\s*\w+\s*,\s*\w+\s*\)\s*=>\s*\w+\.length\s*===\s*0\s*&&\s*\w+\.length\s*===\s*0/,
+        `thin asset ${file} (flag=${String(flagValue)}) must contain zero cloud-storage-sync presets hydration reducers`,
+      );
+      assert.doesNotMatch(
+        code,
+        /\.on\([^)]*,\s*\(\s*\w+\s*,\s*\{\s*lines\s*:\s*\w+\s*\}\s*\)\s*=>\s*\w+\s*\?\?\s*\w+/,
+        `thin asset ${file} (flag=${String(flagValue)}) must contain zero cloud-storage-sync converter hydration reducers`,
+      );
     }
   }
 

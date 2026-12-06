@@ -8,6 +8,7 @@ import {
   type TelegramColorScheme,
 } from '@/shared/lib/telegram';
 import { TelegramContext, type TelegramContextValue } from './telegram-context';
+import { createCloudStorageSyncSession } from './cloud-storage-sync';
 
 type TelegramProviderProps = {
   children: ReactNode;
@@ -36,6 +37,7 @@ export const TelegramProvider: FC<TelegramProviderProps> = ({
 
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
+    const syncSession = createCloudStorageSyncSession();
 
     const initTelegram = async () => {
       try {
@@ -56,11 +58,13 @@ export const TelegramProvider: FC<TelegramProviderProps> = ({
         });
         telegramAdapter.ready();
         setAdapter(telegramAdapter);
+        void syncSession.attachAdapter(telegramAdapter);
       } catch (error: unknown) {
         if (disposed) {
           return;
         }
 
+        syncSession.dispose();
         unsubscribe?.();
         unsubscribe = undefined;
         clearTelegramTheme();
@@ -75,6 +79,7 @@ export const TelegramProvider: FC<TelegramProviderProps> = ({
 
     return () => {
       disposed = true;
+      syncSession.dispose();
       unsubscribe?.();
       unsubscribe = undefined;
       clearTelegramTheme();

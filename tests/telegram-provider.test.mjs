@@ -203,11 +203,24 @@ function createDomEnvironment({ prefersDark = false, storedTheme, href = 'https:
     }
 
     dispatchEvent(event) {
-      const listeners = this._listeners.get(event.type);
-      if (listeners) {
-        for (const fn of listeners) {
-          fn.call(this, event);
+      if (event && typeof event === 'object' && !event.target) {
+        Object.defineProperty(event, 'target', { value: this, configurable: true });
+      }
+      let current = this;
+      while (current) {
+        if (event && typeof event === 'object') {
+          Object.defineProperty(event, 'currentTarget', { value: current, configurable: true });
         }
+        const listeners = current._listeners.get(event.type);
+        if (listeners) {
+          for (const fn of listeners) {
+            fn.call(current, event);
+          }
+        }
+        if (!event?.bubbles || event?.cancelBubble) {
+          break;
+        }
+        current = current.parentNode;
       }
       return true;
     }
@@ -380,6 +393,10 @@ function createDomEnvironment({ prefersDark = false, storedTheme, href = 'https:
     focus() {}
     blur() {}
     scrollIntoView() {}
+    click() {
+      const EventCtor = globalThis.MouseEvent ?? globalThis.Event;
+      this.dispatchEvent(new EventCtor('click', { bubbles: true, cancelable: true }));
+    }
 
     querySelector(selector) {
       return this.querySelectorAll(selector)[0] ?? null;
@@ -541,6 +558,8 @@ function createDomEnvironment({ prefersDark = false, storedTheme, href = 'https:
       },
     },
     localStorage: {
+      get length() { return localStorageData.size; },
+      key: (i) => Array.from(localStorageData.keys())[i] ?? null,
       getItem: (k) => (localStorageData.has(k) ? localStorageData.get(k) : null),
       setItem: (k, v) => { localStorageData.set(k, String(v)); },
       removeItem: (k) => { localStorageData.delete(k); },
@@ -597,7 +616,7 @@ function createDomEnvironment({ prefersDark = false, storedTheme, href = 'https:
   };
   doc.defaultView = win;
 
-  return { win, doc, rootEl };
+  return { win, doc, rootEl, localStorageData };
 }
 
 function installGlobals(env) {
@@ -1344,6 +1363,360 @@ describe('thin build runtime (VITE_ENABLE_TELEGRAM=false)', () => {
       } else {
         process.env.VITE_EXCHANGE_RATES_API_URL = prevApiUrl;
       }
+    }
+  });
+});
+
+describe('TelegramProvider CloudStorage sync', () => {
+  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function createFakeCloudStorageAdapter(initialData = {}, hooks = {}) {
+    const store = new Map(Object.entries(initialData));
+    const calls = {
+      getKeys: 0,
+      getItems: [],
+      setItem: [],
+      removeItem: [],
+      removeItems: [],
+    };
+    const cloudStorage = {
+      async getKeys() {
+        calls.getKeys += 1;
+        if (hooks.getKeys) return hooks.getKeys(store);
+        return Array.from(store.keys());
+      },
+      async getItems(keys) {
+        calls.getItems.push([...keys]);
+        if (hooks.getItems) return hooks.getItems(keys, store);
+        const result = {};
+        for (const key of keys) {
+          if (store.has(key)) {
+            result[key] = store.get(key);
+          }
+        }
+        return result;
+      },
+      async setItem(key, value) {
+        calls.setItem.push({ key, value });
+        if (hooks.setItem) await hooks.setItem(key, value, store);
+        store.set(key, value);
+      },
+      async removeItem(key) {
+        calls.removeItem.push(key);
+        if (hooks.removeItem) await hooks.removeItem(key, store);
+        store.delete(key);
+      },
+      async removeItems(keys) {
+        calls.removeItems.push([...keys]);
+        if (hooks.removeItems) await hooks.removeItems(keys, store);
+        for (const key of keys) {
+          store.delete(key);
+        }
+      },
+    };
+    const adapter = {
+      isAvailable: true,
+      cloudStorage,
+      ready() {},
+      getTheme() {
+        return makeFakeTheme({
+          background: '#17212b',
+          foreground: '#f5f5f5',
+          colorScheme: 'dark',
+        });
+      },
+      subscribeToThemeChange() {
+        return () => {};
+      },
+    };
+    return { store, calls, adapter };
+  }
+
+  test('hydrates currencies and presets from adapter.cloudStorage into rendered converter UI on cold start', async (t) => {
+    const env = createDomEnvironment();
+    const restore = installGlobals(env);
+    t.after(restore);
+
+    const server = await createTestViteServer(t, { enableTelegram: true });
+    const React = await import('react');
+    const { App } = await server.ssrLoadModule('/src/app/app.tsx');
+    const presetsMod = await server.ssrLoadModule('/src/features/preset-management/index.ts');
+
+    const { adapter } = createFakeCloudStorageAdapter({
+      presets: JSON.stringify([{ id: 'p1', name: 'Trip' }]),
+      'active-preset-id': JSON.stringify('p1'),
+      'converter-lines-p1': JSON.stringify([
+        { currency: 'USD', amount: 100 },
+        { currency: 'EUR', amount: 1 },
+      ]),
+    });
+
+    const root = createRoot(env.rootEl);
+    try {
+      await act(async () => {
+        root.render(
+          React.createElement(App, {
+            detectTelegram: () => true,
+            loadAdapter: async () => adapter,
+          }),
+        );
+      });
+      await act(async () => {
+        await delay(30);
+      });
+
+      const currencyButtons = env.doc
+        .querySelectorAll('button[role="combobox"]')
+        .filter((btn) => btn.getAttribute('data-slot') !== 'select-trigger');
+      assert.deepStrictEqual(
+        currencyButtons.map((btn) => btn.textContent.trim()),
+        ['USD', 'EUR'],
+      );
+      const amountInputs = env.doc.querySelectorAll('input[aria-label="Amount"]');
+      assert.deepStrictEqual(
+        amountInputs.map((input) => input.value),
+        ['100', '90'],
+      );
+      assert.ok(
+        env.doc.querySelector('button[aria-label="Rename preset"]'),
+        'expected active preset actions to render after preset hydration',
+      );
+      assert.ok(
+        env.doc.querySelector('button[aria-label="Delete preset"]'),
+        'expected delete preset action to render after preset hydration',
+      );
+      assert.deepStrictEqual(presetsMod.$presets.getState(), [{ id: 'p1', name: 'Trip' }]);
+      assert.strictEqual(presetsMod.$activePresetId.getState(), 'p1');
+      await delay(1150);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+    }
+  });
+
+  test('keeps Telegram theme applied, ThemeToggle hidden, and isTelegram === true when cloudStorage.getKeys rejects', async (t) => {
+    const env = createDomEnvironment({ prefersDark: false, storedTheme: 'light' });
+    const restore = installGlobals(env);
+    t.after(restore);
+
+    const originalWarn = console.warn;
+    const warnings = [];
+    console.warn = (...args) => warnings.push(args);
+    t.after(() => {
+      console.warn = originalWarn;
+    });
+
+    const server = await createTestViteServer(t, { enableTelegram: true });
+    const React = await import('react');
+    const { App } = await server.ssrLoadModule('/src/app/app.tsx');
+    const { useTelegram } = await server.ssrLoadModule('/src/app/providers/telegram/index.ts');
+
+    const { adapter } = createFakeCloudStorageAdapter(
+      {},
+      {
+        getKeys: async () => {
+          throw new Error('CloudStorage unavailable');
+        },
+      },
+    );
+
+    let capturedIsTelegram = false;
+    const Probe = () => {
+      capturedIsTelegram = useTelegram().isTelegram;
+      return null;
+    };
+
+    const root = createRoot(env.rootEl);
+    try {
+      await act(async () => {
+        root.render(
+          React.createElement(
+            App,
+            {
+              detectTelegram: () => true,
+              loadAdapter: async () => adapter,
+            },
+          ),
+        );
+      });
+      await act(async () => {
+        await delay(30);
+      });
+
+      assert.strictEqual(
+        warnings.some((args) => args.some((a) => String(a).includes('CloudStorage unavailable'))),
+        true,
+      );
+      assert.strictEqual(
+        env.doc.documentElement.style.getPropertyValue('--background'),
+        '#17212b',
+      );
+      assert.strictEqual(env.doc.documentElement.dataset.theme, 'dark');
+      assert.strictEqual(env.doc.documentElement.classList.contains('dark'), true);
+      assert.strictEqual(findThemeToggleButtons(env.doc).length, 0);
+      assert.strictEqual(findHeaderSpacers(env.doc).length, 1);
+
+      // Verify TelegramContext.isTelegram remains true via TelegramProvider directly
+      const { TelegramProvider } = await server.ssrLoadModule('/src/app/providers/telegram/index.ts');
+      await act(async () => {
+        root.render(
+          React.createElement(
+            TelegramProvider,
+            {
+              detectTelegram: () => true,
+              loadAdapter: async () => adapter,
+            },
+            React.createElement(Probe),
+          ),
+        );
+      });
+      await act(async () => {
+        await delay(30);
+      });
+      assert.strictEqual(capturedIsTelegram, true);
+      await delay(1150);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+    }
+  });
+
+  test('disposes sync session cleanly if unmounted while cloudStorage.getKeys is still pending', async (t) => {
+    const env = createDomEnvironment();
+    const restore = installGlobals(env);
+    t.after(restore);
+
+    const server = await createTestViteServer(t, { enableTelegram: true });
+    const React = await import('react');
+    const { TelegramProvider } = await server.ssrLoadModule('/src/app/providers/telegram/index.ts');
+    const presetsMod = await server.ssrLoadModule('/src/features/preset-management/index.ts');
+
+    let resolveGetKeys;
+    const getKeysPromise = new Promise((resolve) => {
+      resolveGetKeys = resolve;
+    });
+
+    const { adapter } = createFakeCloudStorageAdapter(
+      {
+        presets: JSON.stringify([{ id: 'p1', name: 'CloudTrip' }]),
+        'active-preset-id': JSON.stringify('p1'),
+        'converter-lines-p1': JSON.stringify([{ currency: 'EUR', amount: 42 }]),
+      },
+      {
+        getKeys: () => getKeysPromise,
+      },
+    );
+
+    const root = createRoot(env.rootEl);
+    try {
+      await act(async () => {
+        root.render(
+          React.createElement(
+            TelegramProvider,
+            {
+              detectTelegram: () => true,
+              loadAdapter: async () => adapter,
+            },
+            React.createElement('div', null, 'child'),
+          ),
+        );
+      });
+
+      await act(async () => {
+        root.unmount();
+      });
+
+      resolveGetKeys(['presets', 'active-preset-id', 'converter-lines-p1']);
+      await act(async () => {
+        await delay(30);
+      });
+
+      assert.strictEqual(env.localStorageData.has('presets'), false);
+      assert.strictEqual(env.localStorageData.has('active-preset-id'), false);
+      assert.strictEqual(env.localStorageData.has('converter-lines-p1'), false);
+      assert.deepStrictEqual(presetsMod.$presets.getState(), []);
+      assert.strictEqual(presetsMod.$activePresetId.getState(), undefined);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+    }
+  });
+
+  test('preserves user edit made while loadAdapter() is pending and pushes local state to CloudStorage on attach', async (t) => {
+    const env = createDomEnvironment();
+    const restore = installGlobals(env);
+    t.after(restore);
+
+    const server = await createTestViteServer(t, { enableTelegram: true });
+    const React = await import('react');
+    const { App } = await server.ssrLoadModule('/src/app/app.tsx');
+
+    let resolveAdapter;
+    const pendingAdapterPromise = new Promise((resolve) => {
+      resolveAdapter = resolve;
+    });
+
+    const { store: cloudStore, calls, adapter } = createFakeCloudStorageAdapter({
+      presets: JSON.stringify([{ id: 'old-cloud', name: 'Old Cloud' }]),
+      'active-preset-id': JSON.stringify('old-cloud'),
+      'converter-lines': JSON.stringify([{ currency: 'GBP', amount: 5 }]),
+      'converter-lines-old-cloud': JSON.stringify([{ currency: 'GBP', amount: 5 }]),
+    });
+
+    const root = createRoot(env.rootEl);
+    try {
+      await act(async () => {
+        root.render(
+          React.createElement(App, {
+            detectTelegram: () => true,
+            loadAdapter: () => pendingAdapterPromise,
+          }),
+        );
+      });
+
+      const addButton = env.doc.querySelector('button[aria-label="Add another currency"]');
+      assert.ok(addButton, 'expected Add currency button to be rendered while loadAdapter is pending');
+
+      // User clicks Add currency while loadAdapter() is still pending
+      await act(async () => {
+        addButton.click();
+      });
+
+      const getRenderedCurrencies = () => env.doc
+        .querySelectorAll('button[role="combobox"]')
+        .filter((btn) => btn.getAttribute('data-slot') !== 'select-trigger')
+        .map((btn) => btn.textContent.trim());
+
+      const editedCurrencies = getRenderedCurrencies();
+      assert.strictEqual(editedCurrencies.length, 2, 'expected user edit to add a second currency line');
+
+      // Now loadAdapter() resolves with older cloud data
+      await act(async () => {
+        resolveAdapter(adapter);
+        await pendingAdapterPromise;
+        await delay(30);
+      });
+
+      const currenciesAfterAttach = getRenderedCurrencies();
+      assert.deepStrictEqual(currenciesAfterAttach, editedCurrencies);
+      assert.strictEqual(env.doc.body.textContent.includes('Old Cloud'), false);
+
+      assert.strictEqual(cloudStore.has('converter-lines-old-cloud'), false);
+      assert.strictEqual(calls.removeItems.some((keys) => keys.includes('converter-lines-old-cloud')), true);
+      const pushedLines = JSON.parse(cloudStore.get('converter-lines'));
+      assert.deepStrictEqual(
+        pushedLines.map((line) => line.currency),
+        editedCurrencies,
+      );
+
+      await delay(1150);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
     }
   });
 });

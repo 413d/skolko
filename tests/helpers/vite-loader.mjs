@@ -1,11 +1,16 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { createServer } from 'vite';
 
 export async function createTestViteServer(t, { enableTelegram = true } = {}) {
   const flag = enableTelegram ? 'true' : 'false';
   const prevFlag = process.env.VITE_ENABLE_TELEGRAM;
+  const prevNodeEnv = process.env.NODE_ENV;
   const apiUrl = process.env.VITE_EXCHANGE_RATES_API_URL || 'https://example.com/api/exchange-rates';
   process.env.VITE_ENABLE_TELEGRAM = flag;
 
+  const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'skolko-vite-cache-'));
   let server;
   try {
     server = await createServer({
@@ -13,19 +18,37 @@ export async function createTestViteServer(t, { enableTelegram = true } = {}) {
         'import.meta.env.VITE_ENABLE_TELEGRAM': JSON.stringify(flag),
         'import.meta.env.VITE_EXCHANGE_RATES_API_URL': JSON.stringify(apiUrl),
       },
-      server: { middlewareMode: true, hmr: false, watch: null },
+      server: { middlewareMode: true, hmr: false, watch: null, ws: false },
       ssr: { external: true },
       optimizeDeps: { noDiscovery: true },
       appType: 'custom',
       logLevel: 'error',
+      cacheDir,
     });
+  } catch (err) {
+    await rm(cacheDir, { recursive: true, force: true });
+    throw err;
   } finally {
+    if (prevNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = prevNodeEnv;
+    }
     if (prevFlag === undefined) {
       delete process.env.VITE_ENABLE_TELEGRAM;
     } else {
       process.env.VITE_ENABLE_TELEGRAM = prevFlag;
     }
   }
+
+  const originalClose = server.close.bind(server);
+  server.close = async () => {
+    try {
+      return await originalClose();
+    } finally {
+      await rm(cacheDir, { recursive: true, force: true });
+    }
+  };
 
   if (t && typeof t.after === 'function') {
     t.after(() => server.close());
