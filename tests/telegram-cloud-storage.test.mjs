@@ -141,6 +141,12 @@ function createFakeCloudStorage(initialData = {}, hooks = {}) {
     subscribeToThemeChange() {
       return () => {};
     },
+    getStartParam() {
+      return undefined;
+    },
+    openTelegramLink() {
+      return false;
+    },
   };
 
   return { store, calls, cloudStorage, adapter };

@@ -224,32 +224,6 @@ function createDomEnvironment({ prefersDark = false, storedTheme, href = 'https:
       }
       return true;
     }
-
-    click() {
-      const event = {
-        type: 'click',
-        bubbles: true,
-        cancelable: true,
-        defaultPrevented: false,
-        target: this,
-        currentTarget: this,
-        _stopped: false,
-        preventDefault() {
-          this.defaultPrevented = true;
-        },
-        stopPropagation() {
-          this._stopped = true;
-        },
-      };
-      let node = this;
-      while (node && !event._stopped) {
-        event.currentTarget = node;
-        if (typeof node.dispatchEvent === 'function') {
-          node.dispatchEvent(event);
-        }
-        node = node.parentNode;
-      }
-    }
   }
 
   class FakeText extends FakeNode {
@@ -1428,6 +1402,12 @@ describe('TelegramProvider CloudStorage sync', () => {
       subscribeToThemeChange() {
         return () => {};
       },
+      getStartParam() {
+        return hooks.getStartParam ? hooks.getStartParam() : undefined;
+      },
+      openTelegramLink(url) {
+        return hooks.openTelegramLink ? hooks.openTelegramLink(url) : false;
+      },
     };
     return { store, calls, adapter };
   }
@@ -1713,6 +1693,74 @@ describe('TelegramProvider CloudStorage sync', () => {
       );
 
       await delay(1150);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+    }
+  });
+
+  test('start_param preview coexists with CloudStorage hydration and restores cloud lines on reset', async (t) => {
+    const env = createDomEnvironment();
+    const restore = installGlobals(env);
+    t.after(restore);
+
+    const server = await createTestViteServer(t, { enableTelegram: true });
+    const React = await import('react');
+    const { App } = await server.ssrLoadModule('/src/app/app.tsx');
+
+    const { calls, adapter } = createFakeCloudStorageAdapter(
+      {
+        presets: JSON.stringify([{ id: 'p1', name: 'Trip' }]),
+        'active-preset-id': JSON.stringify('p1'),
+        'converter-lines-p1': JSON.stringify([
+          { currency: 'USD', amount: 100 },
+          { currency: 'RUB', amount: 1 },
+        ]),
+      },
+      {
+        getStartParam: () => 'GBP_42-EUR',
+      },
+    );
+
+    const root = createRoot(env.rootEl);
+    try {
+      await act(async () => {
+        root.render(
+          React.createElement(App, {
+            detectTelegram: () => true,
+            loadAdapter: async () => adapter,
+          }),
+        );
+      });
+      await act(async () => {
+        await delay(50);
+      });
+
+      const getRenderedCurrencies = () => env.doc
+        .querySelectorAll('button[role="combobox"]')
+        .filter((btn) => btn.getAttribute('data-slot') !== 'select-trigger')
+        .map((btn) => btn.textContent.trim());
+
+      assert.deepStrictEqual(getRenderedCurrencies(), ['GBP', 'EUR']);
+      const resetBtn = env.doc.querySelector('button[aria-label="Reset shared currencies"]');
+      assert.ok(resetBtn, 'expected Reset shared currencies button while viewing start_param preview');
+
+      await act(async () => {
+        resetBtn.click();
+        await delay(30);
+      });
+
+      assert.deepStrictEqual(getRenderedCurrencies(), ['USD', 'RUB']);
+      const amountInputs = env.doc.querySelectorAll('input[aria-label="Amount"]');
+      assert.deepStrictEqual(
+        amountInputs.map((input) => input.value.replace(/[\s,\u00a0]/g, '')),
+        ['100', '9000'],
+      );
+      assert.strictEqual(calls.setItem.length, 0);
+
+      await delay(1150);
+      assert.strictEqual(calls.setItem.length, 0);
     } finally {
       await act(async () => {
         root.unmount();
