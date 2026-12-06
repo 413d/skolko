@@ -1,5 +1,5 @@
-import { memo } from 'react';
-import { Trash2, Copy, GripVertical } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, Copy, GripVertical, Trash2 } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import type { DraggableAttributes } from '@dnd-kit/core';
@@ -9,6 +9,7 @@ import { cn, Button } from '@/shared/ui';
 
 import { CurrencySelect, type CurrencyCode } from '@/entities/currency';
 
+import { createNumberFormatter } from '../lib/format';
 import { AmountInput, AmountInputSkeleton } from './amount-input';
 
 type Props = {
@@ -19,13 +20,12 @@ type Props = {
   onAmountChange: (newAmount: number) => void;
   onCurrencyChange: (newCurrency: CurrencyCode) => void;
   onDelete: () => void;
-  onCopy?: () => void;
-}
+  onCopy?: () => Promise<boolean> | boolean;
+};
 
-const CurrencyLineContent = memo<Omit<Props, 'className'> & {
-  dragAttributes: DraggableAttributes;
-  dragListeners: SyntheticListenerMap | undefined;
-}>(({
+const overlayFormatter = createNumberFormatter();
+
+const CurrencyLineContent = ({
   currencies,
   amount,
   currency,
@@ -35,63 +35,89 @@ const CurrencyLineContent = memo<Omit<Props, 'className'> & {
   onCopy,
   dragAttributes,
   dragListeners,
-}) => (
-  <>
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      className="cursor-grab touch-none shrink-0"
-      aria-label="Reorder row"
-      title="Reorder"
-      {...dragAttributes}
-      {...dragListeners}
-    >
-      <GripVertical className="h-4 w-4" />
-    </Button>
+}: Omit<Props, 'className'> & {
+  dragAttributes: DraggableAttributes;
+  dragListeners: SyntheticListenerMap | undefined;
+}) => {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+  const isMountedRef = useRef(true);
 
-    <AmountInput
-      className="grow"
-      value={amount}
-      onChange={onAmountChange}
-    />
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (copyTimerRef.current !== undefined) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
-    <CurrencySelect
-      currencies={currencies}
-      currency={currency}
-      onSelectCurrency={onCurrencyChange}
-      aria-label="Select currency"
-    />
+  const handleCopy = async () => {
+    if (!onCopy) return;
+    const copiedOk = await onCopy();
+    if (!isMountedRef.current || !copiedOk) return;
+    setCopied(true);
+    if (copyTimerRef.current !== undefined) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
+  };
 
-    {onCopy !== undefined && (
+  return (
+    <>
       <Button
-        className="cursor-pointer"
-        variant="outline"
+        variant="ghost"
         size="icon"
-        title="Copy"
-        aria-label="Copy"
-        onClick={onCopy}
+        className="h-9 w-6 shrink-0 cursor-grab touch-none text-muted-foreground hover:text-foreground active:cursor-grabbing sm:w-8"
+        aria-label={`Reorder ${currency}`}
+        title="Drag to reorder"
+        {...dragAttributes}
+        {...dragListeners}
       >
-        <Copy />
+        <GripVertical className="size-4" />
       </Button>
-    )}
 
-    <Button
-      className="cursor-pointer"
-      variant="destructive"
-      size="icon"
-      title="Remove"
-      aria-label="Remove row"
-      onClick={onDelete}
-    >
-      <Trash2 />
-    </Button>
-  </>
-), (prevProps, nextProps) => (
-  prevProps.currencies.length === nextProps.currencies.length &&
-  prevProps.amount === nextProps.amount &&
-  prevProps.currency === nextProps.currency
-));
-CurrencyLineContent.displayName = 'CurrencyLineContent';
+      <AmountInput
+        className="min-w-0 grow"
+        value={amount}
+        currency={currency}
+        onChange={onAmountChange}
+      />
+
+      <CurrencySelect
+        currencies={currencies}
+        currency={currency}
+        onSelectCurrency={onCurrencyChange}
+        aria-label={`Change currency (${currency})`}
+      />
+
+      {onCopy !== undefined && (
+        <Button
+          className="cursor-pointer text-muted-foreground hover:text-foreground"
+          variant="outline"
+          size="icon"
+          title={copied ? 'Copied' : `Copy ${currency} amount`}
+          aria-label={copied ? `Copied ${currency}` : `Copy ${currency} amount`}
+          onClick={() => void handleCopy()}
+        >
+          {copied ? <Check className="text-foreground" /> : <Copy />}
+        </Button>
+      )}
+
+      <Button
+        className="cursor-pointer text-muted-foreground hover:bg-destructive/10 hover:text-destructive-foreground"
+        variant="ghost"
+        size="icon"
+        title={`Remove ${currency}`}
+        aria-label={`Remove ${currency}`}
+        onClick={onDelete}
+      >
+        <Trash2 />
+      </Button>
+    </>
+  );
+};
 
 export const CurrencyLine = ({
   className,
@@ -118,7 +144,11 @@ export const CurrencyLine = ({
     <div
       ref={setNodeRef}
       style={style}
-      className={cn('flex items-center space-x-1 sm:space-x-2', className, isDragging && 'opacity-50')}
+      className={cn(
+        'flex items-center gap-1 rounded-lg transition-opacity sm:gap-2',
+        className,
+        isDragging && 'opacity-40',
+      )}
     >
       <CurrencyLineContent
         {...props}
@@ -132,44 +162,50 @@ export const CurrencyLine = ({
 
 export const CurrencyLineSkeleton = ({ className, canCopy }: { className?: string; canCopy?: boolean }) => (
   <div
-    className={cn('flex space-x-2 select-none cursor-wait', className)}
+    className={cn('flex items-center gap-1 select-none cursor-wait sm:gap-2', className)}
     role="status"
     aria-busy="true"
-    aria-label="Loading row"
+    aria-label="Loading currency row"
   >
-    <div className="h-9 w-9 bg-primary/10 rounded-md animate-pulse shrink-0" aria-hidden="true" />
+    <div className="h-9 w-6 shrink-0 rounded-md bg-primary/10 animate-pulse sm:w-8" aria-hidden="true" />
     <AmountInputSkeleton />
-    <div className="h-9 w-20 bg-primary/10 rounded-md animate-pulse" aria-hidden="true" />
-    {canCopy && (<div className="h-9 w-9 bg-primary/10 rounded-md animate-pulse" aria-hidden="true" />)}
-    <div className="h-9 w-9 bg-primary/10 rounded-md animate-pulse" aria-hidden="true" />
+    <div className="h-9 w-21 shrink-0 rounded-md bg-primary/10 animate-pulse sm:w-26" aria-hidden="true" />
+    {canCopy && (<div className="size-9 shrink-0 rounded-md bg-primary/10 animate-pulse" aria-hidden="true" />)}
+    <div className="size-9 shrink-0 rounded-md bg-primary/10 animate-pulse" aria-hidden="true" />
   </div>
 );
 
-export const CurrencyLineDragOverlay = (props: { currency: CurrencyCode; canCopy?: boolean }) => (
-  <div className="flex space-x-2 bg-background rounded-lg shadow-lg border p-1 opacity-90">
+export const CurrencyLineDragOverlay = (props: {
+  currency: CurrencyCode;
+  amount: number;
+  canCopy?: boolean;
+}) => (
+  <div className="flex items-center gap-1 rounded-lg border bg-card p-1 shadow-lg sm:gap-2">
     <Button
       variant="ghost"
       size="icon"
-      className="cursor-grabbing shrink-0"
+      className="h-9 w-6 shrink-0 cursor-grabbing text-foreground sm:w-8"
+      aria-hidden="true"
+      tabIndex={-1}
     >
-      <GripVertical className="h-4 w-4" />
+      <GripVertical className="size-4" />
     </Button>
 
-    <div className="flex items-center h-9 grow px-3 border rounded-md bg-background text-sm tabular-nums">
-      <div className="h-full w-full bg-primary/10 rounded animate-pulse" />
+    <div className="flex h-9 min-w-0 grow items-center rounded-md border bg-background pl-2.5 pr-8 text-base font-mono tabular-nums tracking-tight sm:pl-3 sm:pr-9 sm:text-sm">
+      <span className="truncate">{overlayFormatter.format(props.amount) || '0'}</span>
     </div>
 
-    <div className="flex items-center justify-center h-9 w-20 border rounded-md bg-background text-sm font-medium">
-      {props.currency}
+    <div className="flex h-9 w-21 shrink-0 items-center justify-between rounded-md border bg-background px-2 text-sm font-mono font-medium sm:w-26 sm:px-2.5">
+      <span className="truncate">{props.currency}</span>
     </div>
 
     {props.canCopy && (
-      <Button variant="outline" size="icon" disabled>
+      <Button variant="outline" size="icon" disabled aria-hidden="true">
         <Copy />
       </Button>
     )}
 
-    <Button variant="destructive" size="icon" disabled>
+    <Button variant="ghost" size="icon" disabled aria-hidden="true">
       <Trash2 />
     </Button>
   </div>

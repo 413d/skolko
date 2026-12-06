@@ -1,13 +1,22 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { CircleX } from 'lucide-react';
 
 import { cn, Input } from '@/shared/ui';
 
+import {
+  createClearedDraft,
+  getAmountDisplayValue,
+  resolveDraftOnBlur,
+  resolveDraftOnFocus,
+  resolveDraftOnPropSync,
+  type AmountDraft,
+} from '../lib/amount-draft';
 import { createNumberFormatter } from '../lib/format';
 
 type Props = {
   value: number;
   onChange: (newAmount: number) => void;
+  currency?: string;
   className?: string;
 };
 
@@ -16,36 +25,53 @@ const formatter = createNumberFormatter();
 export const AmountInput = ({
   value,
   onChange,
+  currency,
   className,
 }: Props) => {
-  const [displayAmount, setDisplayAmount] = useState(formatter.format(value));
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState<AmountDraft | null>(null);
   const [focused, setFocused] = useState(false);
 
-  const effectiveDisplayAmount = focused
-    ? displayAmount
-    : formatter.format(value);
+  // Drops a draft typed against a stale value so it can never resurface.
+  const activeDraft = resolveDraftOnPropSync(draft, focused, value);
+  if (activeDraft !== draft) {
+    setDraft(activeDraft);
+  }
+
+  const effectiveDisplayAmount = getAmountDisplayValue({
+    draft: activeDraft,
+    focused,
+    value,
+    format: formatter.format,
+  });
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const filtered = e.target.value.replace(/[^\d.,]/g, '');
-    setDisplayAmount(filtered);
-    onChange(formatter.parse(filtered));
+    const parsed = formatter.parse(filtered);
+    setDraft({ text: filtered, basePropValue: value, parsed });
+    onChange(parsed);
   };
 
-  const handleFocus = () => setFocused(true);
+  const handleFocus = () => {
+    setFocused(true);
+    setDraft((prev) => resolveDraftOnFocus(prev, value, formatter.format));
+  };
 
   const handleBlur = () => {
     setFocused(false);
-    setDisplayAmount(formatter.format(value));
+    setDraft((prev) => resolveDraftOnBlur(prev, value));
   };
 
   const handleClear = () => {
-    setDisplayAmount('');
+    setDraft(createClearedDraft(value));
     onChange(0);
+    inputRef.current?.focus();
   };
 
   return (
     <div className={cn('relative', className)}>
       <Input
+        ref={inputRef}
         type="text"
         inputMode="decimal"
         enterKeyHint="done"
@@ -58,17 +84,19 @@ export const AmountInput = ({
         onChange={handleChange}
         onFocus={handleFocus}
         onBlur={handleBlur}
-        aria-label="Amount"
-        className="pr-10 w-full min-w-px text-base font-mono sm:text-sm"
+        aria-label={currency ? `Amount in ${currency}` : 'Amount'}
+        className="w-full min-w-px pr-8 pl-2.5 text-base font-mono tabular-nums tracking-tight sm:pr-9 sm:pl-3 sm:text-sm"
       />
       {effectiveDisplayAmount && (
         <button
           type="button"
           aria-label="Clear amount"
-          className="absolute inset-y-0 right-0 pr-3 cursor-pointer rounded-r-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+          title="Clear"
+          className="absolute inset-y-0 right-0 flex cursor-pointer items-center justify-center rounded-r-md px-2 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 sm:px-2.5"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={handleClear}
         >
-          <CircleX className="w-5 opacity-50 hover:opacity-100" />
+          <CircleX className="size-4" />
         </button>
       )}
     </div>
@@ -77,7 +105,7 @@ export const AmountInput = ({
 
 export const AmountInputSkeleton = () => (
   <div
-    className="h-9 grow bg-primary/10 rounded-md animate-pulse"
+    className="h-9 grow rounded-md bg-primary/10 animate-pulse"
     aria-hidden="true"
   />
 );

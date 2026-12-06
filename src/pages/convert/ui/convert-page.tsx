@@ -13,7 +13,7 @@ export const ConvertPage: FC<ConvertPageProps> = ({
   onCustomShare,
 }) => (
   <ConverterWithPresets
-    className="max-w-4xl mx-auto"
+    className="mx-auto max-w-xl"
     externalSharedCurrencies={externalSharedCurrencies}
     onCustomShare={onCustomShare}
   />

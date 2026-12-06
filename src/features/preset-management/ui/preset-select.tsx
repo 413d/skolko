@@ -2,6 +2,7 @@ import { type FC } from 'react';
 import { useUnit } from 'effector-react';
 
 import {
+  cn,
   Select,
   SelectContent,
   SelectGroup,
@@ -22,7 +23,7 @@ export const PresetSelect: FC<{
 
   return (
     <Select value={activePresetId} onValueChange={onSelectPreset}>
-      <SelectTrigger className={className}>
+      <SelectTrigger aria-label="Select preset" className={cn('cursor-pointer', className)}>
         <SelectValue placeholder="Select preset" />
       </SelectTrigger>
       <SelectContent align="end" position="popper">

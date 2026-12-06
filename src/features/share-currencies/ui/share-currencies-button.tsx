@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { appConfig } from '@/shared/config';
 import { trackEvent } from '@/shared/lib/analytics';
 import { copyToClipboard } from '@/shared/lib/clipboard';
-import { Button } from '@/shared/ui';
+import { Button, cn } from '@/shared/ui';
 
 import { executeShareCurrencies, type CustomShareHandler } from '../model';
 import type { SharedCurrency } from '../types';
@@ -56,11 +56,11 @@ export const ShareCurrenciesButton: FC<Props> = ({
 
   return (
     <Button
-      variant={size === 'icon' ? 'outline' : 'secondary'}
+      variant="outline"
       size={size}
       aria-label="Share currencies"
       title="Share currencies"
-      className={className}
+      className={cn('cursor-pointer', className)}
       onClick={() => void handleShare()}
     >
       <Share />

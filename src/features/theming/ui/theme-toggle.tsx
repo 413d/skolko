@@ -13,6 +13,7 @@ export const ThemeToggle = () => {
     <Button
       variant="outline"
       size="icon"
+      className="cursor-pointer"
       onClick={() => setTheme(nextTheme)}
       aria-label={label}
       title={label}

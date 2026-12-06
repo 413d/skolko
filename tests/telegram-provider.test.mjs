@@ -1452,7 +1452,9 @@ describe('TelegramProvider CloudStorage sync', () => {
         currencyButtons.map((btn) => btn.textContent.trim()),
         ['USD', 'EUR'],
       );
-      const amountInputs = env.doc.querySelectorAll('input[aria-label="Amount"]');
+      const amountInputs = env.doc
+        .querySelectorAll('input')
+        .filter((input) => (input.getAttribute('aria-label') ?? '').startsWith('Amount'));
       assert.deepStrictEqual(
         amountInputs.map((input) => input.value),
         ['100', '90'],
@@ -1752,7 +1754,9 @@ describe('TelegramProvider CloudStorage sync', () => {
       });
 
       assert.deepStrictEqual(getRenderedCurrencies(), ['USD', 'RUB']);
-      const amountInputs = env.doc.querySelectorAll('input[aria-label="Amount"]');
+      const amountInputs = env.doc
+        .querySelectorAll('input')
+        .filter((input) => (input.getAttribute('aria-label') ?? '').startsWith('Amount'));
       assert.deepStrictEqual(
         amountInputs.map((input) => input.value.replace(/[\s,\u00a0]/g, '')),
         ['100', '9000'],

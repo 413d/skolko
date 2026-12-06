@@ -28,7 +28,7 @@ export const CurrencyLineAdd = ({
   return (
     <Button
       className={cn('cursor-pointer', className)}
-      variant="default"
+      variant="secondary"
       size="lg"
       disabled={isRatesLoading}
       aria-label="Add another currency"
