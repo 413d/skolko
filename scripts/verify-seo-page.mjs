@@ -10,7 +10,7 @@
  *
  * Options:
  *   --staging           Verify staging build rules (noindex, Disallow: /, no sitemap)
- *   --origin <url>      Site origin for canonical & sitemap URLs (default: https://skolko.lx.deno.net)
+ *   --origin <url>      Site origin for canonical & sitemap URLs (defaults to SEO_SITE_ORIGIN; required)
  *   --base-path <path>  Base path for in-page links (default: /)
  *   --quiet             Suppress detailed per-check console output
  *   --help, -h          Show this help message
@@ -21,7 +21,6 @@ import { constants } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COINBASE_KNOWN_SYMBOLS } from './seo-pairs-data.mjs';
-import { DEFAULT_SITE_ORIGIN } from './prepare-seo-page.mjs';
 
 // ============================================================================
 // PRD Specification Constants (PRD §4, §15, §16)
@@ -142,7 +141,7 @@ function unescapeHtml(html) {
  * @param {object} [options]
  * @param {string} [options.targetDir] Output directory to verify (defaults to `./dist`)
  * @param {boolean} [options.isStaging] Verify staging behavior (noindex, Disallow: /, no sitemap)
- * @param {string} [options.origin] Site origin (defaults to SEO_SITE_ORIGIN or DEFAULT_SITE_ORIGIN)
+ * @param {string} [options.origin] Site origin (defaults to SEO_SITE_ORIGIN; required)
  * @param {string} [options.basePath] Base path (defaults to BASE_URL or REPO_NAME or '/')
  * @param {boolean} [options.quiet] Suppress non-error console output
  * @returns {Promise<{
@@ -158,7 +157,10 @@ function unescapeHtml(html) {
 export async function verifySeoBuild(options = {}) {
   const targetDir = path.resolve(process.cwd(), options.targetDir || 'dist');
   const isStaging = Boolean(options.isStaging);
-  const origin = normalizeOrigin(options.origin || process.env.SEO_SITE_ORIGIN || DEFAULT_SITE_ORIGIN);
+  const origin = normalizeOrigin(options.origin ?? process.env.SEO_SITE_ORIGIN);
+  if (!origin) {
+    throw new Error('Site origin is required: pass --origin <url> or set SEO_SITE_ORIGIN.');
+  }
   const basePath = normalizeBasePath(options.basePath || process.env.BASE_URL || process.env.REPO_NAME || '/');
 
   const checks = [];
@@ -820,7 +822,7 @@ Arguments:
 
 Options:
   --staging            Verify staging build rules (noindex, Disallow: /, no sitemap)
-  --origin <url>       Site origin for canonical & sitemap URLs (default: https://skolko.lx.deno.net)
+  --origin <url>       Site origin for canonical & sitemap URLs (defaults to SEO_SITE_ORIGIN; required)
   --base-path <path>   Base path for in-page links (default: /)
   --quiet              Suppress passing check output
   --help, -h           Show this help message

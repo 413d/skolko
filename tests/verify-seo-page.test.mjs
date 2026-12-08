@@ -20,6 +20,7 @@ import {
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const VERIFY_SCRIPT = path.join(REPO_ROOT, 'scripts', 'verify-seo-page.mjs');
+const ORIGIN = 'https://skolko.example.com';
 
 async function makeTempDir(t) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'skolko-verify-test-'));
@@ -35,7 +36,7 @@ async function makeTempDir(t) {
  */
 async function makeProductionFixture(t, env = {}) {
   const dir = await makeTempDir(t);
-  const productionEnv = { ...env };
+  const productionEnv = { SEO_SITE_ORIGIN: ORIGIN, ...env };
   delete productionEnv.BASE_URL;
   delete productionEnv.REPO_NAME;
   delete productionEnv.STAGING;
@@ -88,10 +89,25 @@ test('verify: parseCliArgs correctly handles flags, paths, and values', () => {
 // Production and Staging verification runs
 // ============================================================================
 
+test('verify: requires origin via option or SEO_SITE_ORIGIN', async (t) => {
+  const dir = await makeTempDir(t);
+  const prevOrigin = process.env.SEO_SITE_ORIGIN;
+  delete process.env.SEO_SITE_ORIGIN;
+  t.after(() => {
+    if (prevOrigin === undefined) {
+      delete process.env.SEO_SITE_ORIGIN;
+    } else {
+      process.env.SEO_SITE_ORIGIN = prevOrigin;
+    }
+  });
+
+  await assert.rejects(() => verifySeoBuild({ targetDir: dir }), /SEO_SITE_ORIGIN/);
+});
+
 test('verify: passes 100% against a production build', async (t) => {
   const dir = await makeProductionFixture(t);
 
-  const result = await verifySeoBuild({ targetDir: dir, isStaging: false });
+  const result = await verifySeoBuild({ targetDir: dir, isStaging: false, origin: ORIGIN });
   assert.strictEqual(result.success, true, `Expected all checks to pass, got failures: ${result.errors.join('; ')}`);
   assert.strictEqual(result.failedCount, 0);
   assert.ok(result.passedCount >= 85, `Expected >= 85 checks, got ${result.passedCount}`);
@@ -100,12 +116,13 @@ test('verify: passes 100% against a production build', async (t) => {
 
 test('verify: passes 100% against staging build', async (t) => {
   const stagingDir = await makeTempDir(t);
-  await prepareSeoFiles({ targetDir: stagingDir, env: { BASE_URL: '/skolko/' } });
+  await prepareSeoFiles({ targetDir: stagingDir, env: { SEO_SITE_ORIGIN: ORIGIN, BASE_URL: '/skolko/' } });
   await seedMockAssets(stagingDir);
 
   const result = await verifySeoBuild({
     targetDir: stagingDir,
     isStaging: true,
+    origin: ORIGIN,
     basePath: '/skolko/',
   });
 
@@ -125,14 +142,14 @@ test('verify: detects missing landing page', async (t) => {
   await writeFile(path.join(dir, 'llms.txt'), '# Skolko\n');
   await writeFile(path.join(dir, 'sitemap.xml'), '<urlset></urlset>');
 
-  const result = await verifySeoBuild({ targetDir: dir, isStaging: false });
+  const result = await verifySeoBuild({ targetDir: dir, isStaging: false, origin: ORIGIN });
   assert.strictEqual(result.success, false);
   assert.ok(result.errors.some(e => e.includes('popular-currency-pairs/index.html exists')));
 });
 
 test('verify: detects injected SPA bundle <script> tag', async (t) => {
   const dir = await makeTempDir(t);
-  await prepareSeoFiles({ targetDir: dir, env: {} });
+  await prepareSeoFiles({ targetDir: dir, env: { SEO_SITE_ORIGIN: ORIGIN } });
   await seedMockAssets(dir);
 
   const landingPath = path.join(dir, 'popular-currency-pairs', 'index.html');
@@ -140,14 +157,14 @@ test('verify: detects injected SPA bundle <script> tag', async (t) => {
   html = html.replace('</head>', '<script src="/assets/index-bundle.js"></script></head>');
   await writeFile(landingPath, html, 'utf8');
 
-  const result = await verifySeoBuild({ targetDir: dir, isStaging: false });
+  const result = await verifySeoBuild({ targetDir: dir, isStaging: false, origin: ORIGIN });
   assert.strictEqual(result.success, false);
   assert.ok(result.errors.some(e => e.includes('Zero SPA bundle or external <script> tags')));
 });
 
 test('verify: detects external stylesheet links', async (t) => {
   const dir = await makeTempDir(t);
-  await prepareSeoFiles({ targetDir: dir, env: {} });
+  await prepareSeoFiles({ targetDir: dir, env: { SEO_SITE_ORIGIN: ORIGIN } });
   await seedMockAssets(dir);
 
   const landingPath = path.join(dir, 'popular-currency-pairs', 'index.html');
@@ -155,14 +172,14 @@ test('verify: detects external stylesheet links', async (t) => {
   html = html.replace('</head>', '<link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter" /></head>');
   await writeFile(landingPath, html, 'utf8');
 
-  const result = await verifySeoBuild({ targetDir: dir, isStaging: false });
+  const result = await verifySeoBuild({ targetDir: dir, isStaging: false, origin: ORIGIN });
   assert.strictEqual(result.success, false);
   assert.ok(result.errors.some(e => e.includes('Zero external stylesheet <link> tags')));
 });
 
 test('verify: detects title mismatch', async (t) => {
   const dir = await makeTempDir(t);
-  await prepareSeoFiles({ targetDir: dir, env: {} });
+  await prepareSeoFiles({ targetDir: dir, env: { SEO_SITE_ORIGIN: ORIGIN } });
   await seedMockAssets(dir);
 
   const landingPath = path.join(dir, 'popular-currency-pairs', 'index.html');
@@ -170,14 +187,14 @@ test('verify: detects title mismatch', async (t) => {
   html = html.replace(`<title>${PRD_TITLE}</title>`, '<title>Wrong Title</title>');
   await writeFile(landingPath, html, 'utf8');
 
-  const result = await verifySeoBuild({ targetDir: dir, isStaging: false });
+  const result = await verifySeoBuild({ targetDir: dir, isStaging: false, origin: ORIGIN });
   assert.strictEqual(result.success, false);
   assert.ok(result.errors.some(e => e.includes('Title matches PRD §4.1 exactly')));
 });
 
 test('verify: detects meta description mismatch', async (t) => {
   const dir = await makeTempDir(t);
-  await prepareSeoFiles({ targetDir: dir, env: {} });
+  await prepareSeoFiles({ targetDir: dir, env: { SEO_SITE_ORIGIN: ORIGIN } });
   await seedMockAssets(dir);
 
   const landingPath = path.join(dir, 'popular-currency-pairs', 'index.html');
@@ -185,14 +202,14 @@ test('verify: detects meta description mismatch', async (t) => {
   html = html.replace(PRD_META_DESCRIPTION, 'Wrong meta description');
   await writeFile(landingPath, html, 'utf8');
 
-  const result = await verifySeoBuild({ targetDir: dir, isStaging: false });
+  const result = await verifySeoBuild({ targetDir: dir, isStaging: false, origin: ORIGIN });
   assert.strictEqual(result.success, false);
   assert.ok(result.errors.some(e => e.includes('Meta description matches PRD §4.2 exactly')));
 });
 
 test('verify: detects canonical URL mismatch', async (t) => {
   const dir = await makeTempDir(t);
-  await prepareSeoFiles({ targetDir: dir, env: {} });
+  await prepareSeoFiles({ targetDir: dir, env: { SEO_SITE_ORIGIN: ORIGIN } });
   await seedMockAssets(dir);
 
   const landingPath = path.join(dir, 'popular-currency-pairs', 'index.html');
@@ -200,14 +217,14 @@ test('verify: detects canonical URL mismatch', async (t) => {
   html = html.replace(/href="https:\/\/[^"]+\/popular-currency-pairs\/"/, 'href="https://bad-canonical.com/"');
   await writeFile(landingPath, html, 'utf8');
 
-  const result = await verifySeoBuild({ targetDir: dir, isStaging: false });
+  const result = await verifySeoBuild({ targetDir: dir, isStaging: false, origin: ORIGIN });
   assert.strictEqual(result.success, false);
   assert.ok(result.errors.some(e => e.includes('Canonical tag matches expected production URL')));
 });
 
 test('verify: detects noindex in production build', async (t) => {
   const dir = await makeTempDir(t);
-  await prepareSeoFiles({ targetDir: dir, env: {} });
+  await prepareSeoFiles({ targetDir: dir, env: { SEO_SITE_ORIGIN: ORIGIN } });
   await seedMockAssets(dir);
 
   const landingPath = path.join(dir, 'popular-currency-pairs', 'index.html');
@@ -215,14 +232,14 @@ test('verify: detects noindex in production build', async (t) => {
   html = html.replace('content="index, follow"', 'content="noindex, nofollow"');
   await writeFile(landingPath, html, 'utf8');
 
-  const result = await verifySeoBuild({ targetDir: dir, isStaging: false });
+  const result = await verifySeoBuild({ targetDir: dir, isStaging: false, origin: ORIGIN });
   assert.strictEqual(result.success, false);
   assert.ok(result.errors.some(e => e.includes('Production meta robots is "index, follow"')));
 });
 
 test('verify: detects index directive in staging build', async (t) => {
   const dir = await makeTempDir(t);
-  await prepareSeoFiles({ targetDir: dir, env: { BASE_URL: '/skolko/' } });
+  await prepareSeoFiles({ targetDir: dir, env: { SEO_SITE_ORIGIN: ORIGIN, BASE_URL: '/skolko/' } });
   await seedMockAssets(dir);
 
   const landingPath = path.join(dir, 'popular-currency-pairs', 'index.html');
@@ -230,27 +247,27 @@ test('verify: detects index directive in staging build', async (t) => {
   html = html.replace('content="noindex, nofollow"', 'content="index, follow"');
   await writeFile(landingPath, html, 'utf8');
 
-  const result = await verifySeoBuild({ targetDir: dir, isStaging: true, basePath: '/skolko/' });
+  const result = await verifySeoBuild({ targetDir: dir, isStaging: true, origin: ORIGIN, basePath: '/skolko/' });
   assert.strictEqual(result.success, false);
   assert.ok(result.errors.some(e => e.includes('Staging meta robots is "noindex, nofollow"')));
 });
 
 test('verify: detects unapproved sitemap.xml in staging build', async (t) => {
   const dir = await makeTempDir(t);
-  await prepareSeoFiles({ targetDir: dir, env: { BASE_URL: '/skolko/' } });
+  await prepareSeoFiles({ targetDir: dir, env: { SEO_SITE_ORIGIN: ORIGIN, BASE_URL: '/skolko/' } });
   await seedMockAssets(dir);
 
   // Artificially create sitemap.xml in staging
   await writeFile(path.join(dir, 'sitemap.xml'), '<urlset></urlset>');
 
-  const result = await verifySeoBuild({ targetDir: dir, isStaging: true, basePath: '/skolko/' });
+  const result = await verifySeoBuild({ targetDir: dir, isStaging: true, origin: ORIGIN, basePath: '/skolko/' });
   assert.strictEqual(result.success, false);
   assert.ok(result.errors.some(e => e.includes('sitemap.xml is excluded in staging')));
 });
 
 test('verify: detects unknown currency symbols in landing page', async (t) => {
   const dir = await makeTempDir(t);
-  await prepareSeoFiles({ targetDir: dir, env: {} });
+  await prepareSeoFiles({ targetDir: dir, env: { SEO_SITE_ORIGIN: ORIGIN } });
   await seedMockAssets(dir);
 
   const landingPath = path.join(dir, 'popular-currency-pairs', 'index.html');
@@ -258,14 +275,14 @@ test('verify: detects unknown currency symbols in landing page', async (t) => {
   html = html.replaceAll('EUR', 'FOO');
   await writeFile(landingPath, html, 'utf8');
 
-  const result = await verifySeoBuild({ targetDir: dir, isStaging: false });
+  const result = await verifySeoBuild({ targetDir: dir, isStaging: false, origin: ORIGIN });
   assert.strictEqual(result.success, false);
   assert.ok(result.errors.some(e => e.includes('All pair symbols exist in 24 Coinbase known symbols')));
 });
 
 test('verify: detects corrupt or invalid JSON-LD block', async (t) => {
   const dir = await makeTempDir(t);
-  await prepareSeoFiles({ targetDir: dir, env: {} });
+  await prepareSeoFiles({ targetDir: dir, env: { SEO_SITE_ORIGIN: ORIGIN } });
   await seedMockAssets(dir);
 
   const landingPath = path.join(dir, 'popular-currency-pairs', 'index.html');
@@ -273,7 +290,7 @@ test('verify: detects corrupt or invalid JSON-LD block', async (t) => {
   html = html.replace('</script>', 'INVALID_JSON</script>');
   await writeFile(landingPath, html, 'utf8');
 
-  const result = await verifySeoBuild({ targetDir: dir, isStaging: false });
+  const result = await verifySeoBuild({ targetDir: dir, isStaging: false, origin: ORIGIN });
   assert.strictEqual(result.success, false);
   assert.ok(result.errors.some(e => e.includes('JSON-LD parses as valid JSON')));
 });
@@ -285,7 +302,7 @@ test('verify: detects corrupt or invalid JSON-LD block', async (t) => {
 test('verify CLI: exits 0 on a valid production build', async (t) => {
   const dir = await makeProductionFixture(t);
 
-  const { stdout, stderr } = await execFileAsync('node', [VERIFY_SCRIPT, dir]);
+  const { stdout, stderr } = await execFileAsync('node', [VERIFY_SCRIPT, dir, '--origin', ORIGIN]);
   assert.ok(stdout.includes('ALL PRD ACCEPTANCE CHECKS PASSED'));
   assert.strictEqual(stderr, '');
 });
@@ -294,7 +311,7 @@ test('verify CLI: exits 1 on empty directory with descriptive errors', async (t)
   const emptyDir = await makeTempDir(t);
   await assert.rejects(
     async () => {
-      await execFileAsync('node', [VERIFY_SCRIPT, emptyDir]);
+      await execFileAsync('node', [VERIFY_SCRIPT, emptyDir, '--origin', ORIGIN]);
     },
     (err) => {
       assert.strictEqual(err.code, 1);

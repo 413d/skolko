@@ -15,7 +15,6 @@ import { generateRobotsTxt } from './generate-robots.mjs';
 import { generateLlmsTxt } from './generate-llms.mjs';
 import { generateSitemapXml } from './generate-sitemap.mjs';
 
-export const DEFAULT_SITE_ORIGIN = 'https://skolko.lx.deno.net';
 export const LANDING_DIRECTORY = 'popular-currency-pairs';
 
 /** Normalizes any base path shape into `/`, `/repo/`, etc. */
@@ -31,7 +30,11 @@ function normalizeBasePath(basePath) {
  * @returns {{ origin: string, basePath: string, isStaging: boolean }}
  */
 export function resolveSeoConfig(env = process.env) {
-  const origin = env.SEO_SITE_ORIGIN || DEFAULT_SITE_ORIGIN;
+  const origin = String(env.SEO_SITE_ORIGIN ?? '').trim().replace(/\/+$/, '');
+  if (!origin) {
+    throw new Error('SEO_SITE_ORIGIN environment variable is required to generate SEO artifacts.');
+  }
+
   const rawBase = env.BASE_URL || env.REPO_NAME || '/';
   const basePath = normalizeBasePath(rawBase);
   const isStaging = env.STAGING === 'true' || (Boolean(env.BASE_URL) && env.BASE_URL !== '/');

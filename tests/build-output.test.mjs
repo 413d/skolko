@@ -8,7 +8,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  DEFAULT_SITE_ORIGIN,
   prepareSeoFiles,
   resolveSeoConfig,
 } from '../scripts/prepare-seo-page.mjs';
@@ -47,37 +46,37 @@ async function exists(filePath) {
 // resolveSeoConfig — env-driven origin, base path, and staging detection
 // ============================================================================
 
-test('prepare: defaults to production origin, root base path, and production mode', () => {
-  const config = resolveSeoConfig({});
+test('prepare: throws when SEO_SITE_ORIGIN is missing or blank', () => {
+  assert.throws(() => resolveSeoConfig({}), /SEO_SITE_ORIGIN/);
+  assert.throws(() => resolveSeoConfig({ SEO_SITE_ORIGIN: '   ' }), /SEO_SITE_ORIGIN/);
+});
+
+test('prepare: resolves origin (stripping trailing slashes), root base path, and production mode', () => {
+  const config = resolveSeoConfig({ SEO_SITE_ORIGIN: `${ORIGIN}/` });
   assert.deepStrictEqual(config, {
-    origin: DEFAULT_SITE_ORIGIN,
+    origin: ORIGIN,
     basePath: '/',
     isStaging: false,
   });
 });
 
-test('prepare: SEO_SITE_ORIGIN overrides the production origin', () => {
-  const config = resolveSeoConfig({ SEO_SITE_ORIGIN: ORIGIN });
-  assert.strictEqual(config.origin, ORIGIN);
-});
-
 test('prepare: BASE_URL repository subpath enables staging and normalizes the base path', () => {
   for (const rawBase of ['/skolko/', 'skolko', '/skolko']) {
-    const config = resolveSeoConfig({ BASE_URL: rawBase });
+    const config = resolveSeoConfig({ SEO_SITE_ORIGIN: ORIGIN, BASE_URL: rawBase });
     assert.strictEqual(config.basePath, '/skolko/', `expected normalized base path for ${rawBase}`);
     assert.strictEqual(config.isStaging, true, `expected staging mode for ${rawBase}`);
   }
 });
 
 test('prepare: REPO_NAME alone supplies the base path without enabling staging', () => {
-  const config = resolveSeoConfig({ REPO_NAME: 'skolko' });
+  const config = resolveSeoConfig({ SEO_SITE_ORIGIN: ORIGIN, REPO_NAME: 'skolko' });
   assert.strictEqual(config.basePath, '/skolko/');
   assert.strictEqual(config.isStaging, false);
 });
 
 test('prepare: BASE_URL=/ is production and STAGING=true forces staging', () => {
-  assert.strictEqual(resolveSeoConfig({ BASE_URL: '/' }).isStaging, false);
-  assert.strictEqual(resolveSeoConfig({ STAGING: 'true' }).isStaging, true);
+  assert.strictEqual(resolveSeoConfig({ SEO_SITE_ORIGIN: ORIGIN, BASE_URL: '/' }).isStaging, false);
+  assert.strictEqual(resolveSeoConfig({ SEO_SITE_ORIGIN: ORIGIN, STAGING: 'true' }).isStaging, true);
 });
 
 // ============================================================================
@@ -202,7 +201,7 @@ test('prepare: CLI writes into ./dist and reports the staging mode', async (t) =
 test('build: production build emits all SEO artifacts in dist/', async (t) => {
   await execFileAsync('npm', ['run', 'build'], {
     cwd: REPO_ROOT,
-    env: productionEnv(),
+    env: productionEnv({ SEO_SITE_ORIGIN: ORIGIN }),
     maxBuffer: 10 * 1024 * 1024,
   });
 
@@ -223,13 +222,13 @@ test('build: production build emits all SEO artifacts in dist/', async (t) => {
 
   const sitemap = await readFile(path.join(dist, 'sitemap.xml'), 'utf8');
   assert.ok(
-    sitemap.includes(`<loc>${DEFAULT_SITE_ORIGIN}/popular-currency-pairs/</loc>`),
+    sitemap.includes(`<loc>${ORIGIN}/popular-currency-pairs/</loc>`),
     'dist sitemap must advertise the landing page',
   );
 
   const robots = await readFile(path.join(dist, 'robots.txt'), 'utf8');
   assert.ok(
-    robots.includes(`Sitemap: ${DEFAULT_SITE_ORIGIN}/sitemap.xml`),
+    robots.includes(`Sitemap: ${ORIGIN}/sitemap.xml`),
     'dist robots.txt must advertise the production sitemap',
   );
 
