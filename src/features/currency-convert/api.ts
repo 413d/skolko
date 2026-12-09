@@ -1,10 +1,15 @@
 import { withRetry } from '@/shared/lib/retry';
 import { valueOrThrow } from '@/shared/lib/validation';
 
+const normalizeEnv = (value?: string): string | undefined => {
+  const trimmed = value?.trim();
+  return trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
+};
+
 const API_URL = valueOrThrow(import.meta.env.VITE_EXCHANGE_RATES_API_URL, 'VITE_EXCHANGE_RATES_API_URL');
 const PRIMARY_DATA_FIELD = 'data.rates';
-const FALLBACK_API_URL = import.meta.env.VITE_EXCHANGE_RATES_FALLBACK_API_URL?.trim() || undefined;
-const FALLBACK_API_DATA_FIELD = import.meta.env.VITE_EXCHANGE_RATES_FALLBACK_API_DATA_FIELD?.trim() || undefined;
+const FALLBACK_API_URL = normalizeEnv(import.meta.env.VITE_EXCHANGE_RATES_FALLBACK_API_URL);
+const FALLBACK_API_DATA_FIELD = normalizeEnv(import.meta.env.VITE_EXCHANGE_RATES_FALLBACK_API_DATA_FIELD);
 
 const RETRY_CONFIG = { maxAttempts: 3, retryDelay: 500, requestTimeout: 10000 };
 
@@ -22,7 +27,7 @@ const resolveDataField = (res: unknown, dataField?: string): unknown => {
       typeof current !== 'object' ||
       current === null ||
       Array.isArray(current) ||
-      !Object.hasOwn(current, segment)
+      !Object.prototype.hasOwnProperty.call(current, segment)
     ) {
       throw new Error(ERROR_RESPONSE);
     }
@@ -38,7 +43,7 @@ export const parseRates = (res: unknown, dataField?: string): Record<string, num
     throw new Error(ERROR_RATES);
   }
 
-  const entries = Object.entries(rates);
+  const entries = Object.entries(rates as Record<string, unknown>);
   if (entries.length === 0) throw new Error(ERROR_RESPONSE);
 
   return entries.reduce<Record<string, number>>((acc, [code, rate]) => {
