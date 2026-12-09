@@ -3,11 +3,20 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'vite';
 
-export async function createTestViteServer(t, { enableTelegram = true } = {}) {
+export async function createTestViteServer(
+  t,
+  {
+    enableTelegram = true,
+    apiUrl = process.env.VITE_EXCHANGE_RATES_API_URL || 'https://example.com/api/exchange-rates',
+    apiDataField = process.env.VITE_EXCHANGE_RATES_API_DATA_FIELD ?? '',
+    fallbackApiUrl = process.env.VITE_EXCHANGE_RATES_FALLBACK_API_URL ?? '',
+    fallbackApiDataField = process.env.VITE_EXCHANGE_RATES_FALLBACK_API_DATA_FIELD ?? '',
+    cacheTtl = process.env.VITE_EXCHANGE_RATES_CACHE_TTL ?? '3600000',
+  } = {},
+) {
   const flag = enableTelegram ? 'true' : 'false';
   const prevFlag = process.env.VITE_ENABLE_TELEGRAM;
   const prevNodeEnv = process.env.NODE_ENV;
-  const apiUrl = process.env.VITE_EXCHANGE_RATES_API_URL || 'https://example.com/api/exchange-rates';
   process.env.VITE_ENABLE_TELEGRAM = flag;
 
   const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'skolko-vite-cache-'));
@@ -17,6 +26,10 @@ export async function createTestViteServer(t, { enableTelegram = true } = {}) {
       define: {
         'import.meta.env.VITE_ENABLE_TELEGRAM': JSON.stringify(flag),
         'import.meta.env.VITE_EXCHANGE_RATES_API_URL': JSON.stringify(apiUrl),
+        'import.meta.env.VITE_EXCHANGE_RATES_API_DATA_FIELD': JSON.stringify(apiDataField),
+        'import.meta.env.VITE_EXCHANGE_RATES_FALLBACK_API_URL': JSON.stringify(fallbackApiUrl),
+        'import.meta.env.VITE_EXCHANGE_RATES_FALLBACK_API_DATA_FIELD': JSON.stringify(fallbackApiDataField),
+        'import.meta.env.VITE_EXCHANGE_RATES_CACHE_TTL': JSON.stringify(cacheTtl),
       },
       server: { middlewareMode: true, hmr: false, watch: null, ws: false },
       ssr: { external: true },

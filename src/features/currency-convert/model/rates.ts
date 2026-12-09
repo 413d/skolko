@@ -1,7 +1,6 @@
 import { createStore, createEffect, createEvent, sample } from 'effector';
 
 import { getStorageData, setStorageData } from '@/shared/lib/storage';
-import { withRetry } from '@/shared/lib/retry';
 import { valueOrDefault } from '@/shared/lib/validation';
 
 import type { CurrencyCode } from '@/entities/currency';
@@ -23,6 +22,7 @@ type RatesData = {
 
 const CACHE_KEY = 'exchange-rates';
 const CACHE_DURATION = Number(valueOrDefault(import.meta.env.VITE_EXCHANGE_RATES_CACHE_TTL, '3600000')) || 3600000;
+const MAX_USABLE_CACHE_AGE = 24 * 60 * 60 * 1000;
 const isValidCache = (data: unknown): data is RatesData => (
   typeof data === 'object' &&
   data !== null &&
@@ -31,6 +31,9 @@ const isValidCache = (data: unknown): data is RatesData => (
 );
 const isFreshCache = (data: Pick<RatesData, 'timestamp'>): boolean => (
   Date.now() - data.timestamp < CACHE_DURATION
+);
+const isUsableCache = (data: Pick<RatesData, 'timestamp'>): boolean => (
+  Date.now() - data.timestamp < MAX_USABLE_CACHE_AGE
 );
 
 const saveRatesToCacheFx = createEffect((data: RatesData) => {
@@ -46,11 +49,8 @@ const getRatesFromCacheFx = createEffect(() => {
   return undefined;
 });
 
-const getRatesFromApiFx = createEffect(async () => {
-  const rates = await withRetry(
-    () => getExchangeRates(),
-    { maxAttempts: 3, retryDelay: 500, requestTimeout: 10000 },
-  );
+const getRatesFromApiFx = createEffect(async ({ allowFallback }: { allowFallback: boolean }) => {
+  const rates = await getExchangeRates({ allowFallback });
 
   return {
     rates,
@@ -66,6 +66,7 @@ sample({
 sample({
   clock: getRatesFromCacheFx.doneData,
   filter: (cached) => cached === undefined || !isFreshCache(cached),
+  fn: (cached) => ({ allowFallback: cached === undefined || !isUsableCache(cached) }),
   target: getRatesFromApiFx,
 });
 
