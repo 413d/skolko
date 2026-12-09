@@ -35,8 +35,11 @@ describe('exchange rates model fallback policy', () => {
 
   before(async () => {
     server = await createTestViteServer(null, {
+      apiUrl: PRIMARY_URL,
+      apiDataField: '',
       fallbackApiUrl: FALLBACK_URL,
       fallbackApiDataField: '',
+      cacheTtl: '3600000',
     });
   });
 

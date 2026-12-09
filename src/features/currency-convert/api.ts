@@ -48,8 +48,15 @@ export const parseRates = (res: unknown, dataField?: string): Record<string, num
   if (entries.length === 0) throw new Error(ERROR_RESPONSE);
 
   return entries.reduce<Record<string, number>>((acc, [code, rate]) => {
-    const numericRate = typeof rate === 'string' ? Number.parseFloat(rate) : rate;
-    if (typeof numericRate !== 'number' || !Number.isFinite(numericRate)) {
+    if (code === '__proto__') throw new Error(ERROR_RATES);
+
+    let numericRate: unknown = rate;
+    if (typeof rate === 'string') {
+      const trimmed = rate.trim();
+      numericRate = trimmed.length > 0 ? Number(trimmed) : Number.NaN;
+    }
+
+    if (typeof numericRate !== 'number' || !Number.isFinite(numericRate) || numericRate <= 0) {
       throw new Error(ERROR_RATES);
     }
 

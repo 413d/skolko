@@ -31,6 +31,8 @@ describe('exchange rates api', () => {
 
   before(async () => {
     server = await createTestViteServer(null, {
+      apiUrl: PRIMARY_URL,
+      apiDataField: '',
       fallbackApiUrl: FALLBACK_URL,
       fallbackApiDataField: '',
     });
@@ -94,10 +96,17 @@ describe('exchange rates api', () => {
       assert.throws(() => api.parseRates({}, 'constructor'), /missing rates/);
     });
 
-    it('rejects non-numeric and non-finite rates', () => {
+    it('rejects non-numeric, non-finite, non-positive, partially-numeric, and __proto__ rates', () => {
       assert.throws(() => api.parseRates({ USD: Number.NaN }), /not numeric/);
       assert.throws(() => api.parseRates({ USD: 'abc' }), /not numeric/);
+      assert.throws(() => api.parseRates({ USD: '1.5abc' }), /not numeric/);
+      assert.throws(() => api.parseRates({ USD: '1,234.56' }), /not numeric/);
+      assert.throws(() => api.parseRates({ USD: '' }), /not numeric/);
+      assert.throws(() => api.parseRates({ USD: '   ' }), /not numeric/);
+      assert.throws(() => api.parseRates({ USD: 0 }), /not numeric/);
+      assert.throws(() => api.parseRates({ USD: -0.9 }), /not numeric/);
       assert.throws(() => api.parseRates({ USD: Number.POSITIVE_INFINITY }), /not numeric/);
+      assert.throws(() => api.parseRates(JSON.parse('{"__proto__": 1}')), /not numeric/);
     });
   });
 
@@ -118,8 +127,10 @@ describe('exchange rates api', () => {
 
     it('uses custom VITE_EXCHANGE_RATES_API_DATA_FIELD for primary API when configured', async (t) => {
       const localServer = await createTestViteServer(t, {
+        apiUrl: PRIMARY_URL,
         apiDataField: ' result.quotes ',
         fallbackApiUrl: FALLBACK_URL,
+        fallbackApiDataField: '',
       });
       const localApi = await localServer.ssrLoadModule('/src/features/currency-convert/api.ts');
 
@@ -137,8 +148,10 @@ describe('exchange rates api', () => {
 
     it('defaults primary API dataField to data.rates when VITE_EXCHANGE_RATES_API_DATA_FIELD is whitespace-only', async (t) => {
       const localServer = await createTestViteServer(t, {
+        apiUrl: PRIMARY_URL,
         apiDataField: '   ',
         fallbackApiUrl: FALLBACK_URL,
+        fallbackApiDataField: '',
       });
       const localApi = await localServer.ssrLoadModule('/src/features/currency-convert/api.ts');
 
@@ -204,6 +217,8 @@ describe('exchange rates api', () => {
 
     it('uses nested fallback data field when configured', async (t) => {
       const localServer = await createTestViteServer(t, {
+        apiUrl: PRIMARY_URL,
+        apiDataField: '',
         fallbackApiUrl: FALLBACK_URL,
         fallbackApiDataField: 'payload.rates',
       });
@@ -244,6 +259,8 @@ describe('exchange rates api', () => {
 
     it('does not call fallback when fallback URL is whitespace-only', async (t) => {
       const localServer = await createTestViteServer(t, {
+        apiUrl: PRIMARY_URL,
+        apiDataField: '',
         fallbackApiUrl: '   ',
         fallbackApiDataField: '',
       });
