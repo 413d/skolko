@@ -6,8 +6,9 @@ const normalizeEnv = (value?: string): string | undefined => {
   return trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
 };
 
+const DEFAULT_PRIMARY_DATA_FIELD = 'data.rates';
 const API_URL = valueOrThrow(import.meta.env.VITE_EXCHANGE_RATES_API_URL, 'VITE_EXCHANGE_RATES_API_URL');
-const PRIMARY_DATA_FIELD = 'data.rates';
+const PRIMARY_DATA_FIELD = normalizeEnv(import.meta.env.VITE_EXCHANGE_RATES_API_DATA_FIELD) ?? DEFAULT_PRIMARY_DATA_FIELD;
 const FALLBACK_API_URL = normalizeEnv(import.meta.env.VITE_EXCHANGE_RATES_FALLBACK_API_URL);
 const FALLBACK_API_DATA_FIELD = normalizeEnv(import.meta.env.VITE_EXCHANGE_RATES_FALLBACK_API_DATA_FIELD);
 

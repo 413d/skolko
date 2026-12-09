@@ -116,6 +116,40 @@ describe('exchange rates api', () => {
       assert.deepStrictEqual(calls, [PRIMARY_URL]);
     });
 
+    it('uses custom VITE_EXCHANGE_RATES_API_DATA_FIELD for primary API when configured', async (t) => {
+      const localServer = await createTestViteServer(t, {
+        apiDataField: ' result.quotes ',
+        fallbackApiUrl: FALLBACK_URL,
+      });
+      const localApi = await localServer.ssrLoadModule('/src/features/currency-convert/api.ts');
+
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      t.after(() => t.mock.timers.reset());
+
+      globalThis.fetch = async () => okJson({ result: { quotes: { USD: '1', GBP: 0.78 } } });
+
+      const promise = localApi.getExchangeRates();
+      promise.catch(() => {});
+      await tickRetries(t);
+
+      assert.deepStrictEqual(await promise, { USD: 1, GBP: 0.78 });
+    });
+
+    it('defaults primary API dataField to data.rates when VITE_EXCHANGE_RATES_API_DATA_FIELD is whitespace-only', async (t) => {
+      const localServer = await createTestViteServer(t, {
+        apiDataField: '   ',
+        fallbackApiUrl: FALLBACK_URL,
+      });
+      const localApi = await localServer.ssrLoadModule('/src/features/currency-convert/api.ts');
+
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      t.after(() => t.mock.timers.reset());
+
+      globalThis.fetch = async () => okJson({ data: { rates: { USD: 1, EUR: 0.91 } } });
+
+      assert.deepStrictEqual(await localApi.getExchangeRates(), { USD: 1, EUR: 0.91 });
+    });
+
     it('retries primary only and never calls fallback when allowFallback is false', async (t) => {
       t.mock.timers.enable({ apis: ['setTimeout'] });
       t.after(() => t.mock.timers.reset());

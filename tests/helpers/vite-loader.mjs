@@ -7,6 +7,7 @@ export async function createTestViteServer(
   t,
   {
     enableTelegram = true,
+    apiDataField = process.env.VITE_EXCHANGE_RATES_API_DATA_FIELD ?? '',
     fallbackApiUrl = process.env.VITE_EXCHANGE_RATES_FALLBACK_API_URL ?? '',
     fallbackApiDataField = process.env.VITE_EXCHANGE_RATES_FALLBACK_API_DATA_FIELD ?? '',
   } = {},
@@ -24,6 +25,7 @@ export async function createTestViteServer(
       define: {
         'import.meta.env.VITE_ENABLE_TELEGRAM': JSON.stringify(flag),
         'import.meta.env.VITE_EXCHANGE_RATES_API_URL': JSON.stringify(apiUrl),
+        'import.meta.env.VITE_EXCHANGE_RATES_API_DATA_FIELD': JSON.stringify(apiDataField),
         'import.meta.env.VITE_EXCHANGE_RATES_FALLBACK_API_URL': JSON.stringify(fallbackApiUrl),
         'import.meta.env.VITE_EXCHANGE_RATES_FALLBACK_API_DATA_FIELD': JSON.stringify(fallbackApiDataField),
       },
