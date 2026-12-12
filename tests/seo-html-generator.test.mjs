@@ -148,12 +148,15 @@ test('uses inline styles only, with no external resources', () => {
     'the JSON-LD block must be the only script element',
   );
 
+  const allowedOrigin = new URL(ORIGIN);
   const externalUrls = productionHtml.match(/https?:\/\/[^"'\s)]+/g) ?? [];
   for (const url of externalUrls) {
-    assert.ok(
-      url.startsWith('https://schema.org') || url.startsWith(ORIGIN),
-      `unexpected external resource: ${url}`,
-    );
+    const parsedUrl = new URL(url);
+    const isSchemaOrg = parsedUrl.protocol === 'https:' && parsedUrl.hostname === 'schema.org';
+    const isSameOrigin =
+      parsedUrl.protocol === allowedOrigin.protocol && parsedUrl.host === allowedOrigin.host;
+
+    assert.ok(isSchemaOrg || isSameOrigin, `unexpected external resource: ${url}`);
   }
 });
 
